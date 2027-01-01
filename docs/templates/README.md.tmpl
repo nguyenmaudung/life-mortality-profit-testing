@@ -5,8 +5,10 @@
 Lee-Carter mortality projection on US population life tables 1997-2023, turned into life
 insurance premiums, reserves, a term insurance profit test and annuity longevity risk.
 
-**Live demo:** https://nguyenmaudung.github.io/life-mortality-profit-testing/ (Python runs in
-your browser, so the first visit can take a minute or two; if a package download fails, reload).
+**Live demo:** https://nguyenmaudung-life-mortality.streamlit.app (if it is asleep, press the
+wake-up button). In-browser version: https://nguyenmaudung.github.io/life-mortality-profit-testing/
+(Python runs in your browser, so the first visit can take a minute or two; if a package download
+fails, reload).
 **Excel workbook:** [reports/profit_test.xlsx](reports/profit_test.xlsx), a profit test in live
 formulas.
 
