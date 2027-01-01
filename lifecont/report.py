@@ -97,7 +97,17 @@ def context(study: dict) -> dict[str, str]:
                 f"{section['flooring']['term20_premium_per_1000_unfloored']:.3f}"
             ),
             f"{sex}_BT_LC_RAW": f"{back['lee_carter_unfloored']['rmse_log_m']:.4f}",
+            f"{sex}_STEP_RHO": f"{section['step_diagnostics']['lag1_autocorrelation']:.2f}",
         }
+    steps = male["step_diagnostics"]
+    gap = study["data_quality"]["expectancy_against_source"]["largest_gap"]
+    values |= {
+        "STEPS": str(steps["steps"]),
+        "STEP_BAND": f"{steps['independence_band']:.2f}",
+        "M_DRIFT_BEFORE": f"{steps['drift_before']:.3f}",
+        # Quoted as "within", so rounded up.
+        "E65_GAP": f"{math.ceil(1000 * gap) / 1000:.3f}",
+    }
     tested = male["backtest"]["test_years"]
     left_out = [str(y) for y in range(tested[0], tested[-1] + 1) if y not in tested]
     values["BT_SPAN"] = f"{tested[0]}-{tested[-1]}" + (
@@ -145,9 +155,6 @@ def context(study: dict) -> dict[str, str]:
         "HEDGE_PAID_UP": f"{hedge['paid_up_units']:.1f}",
         "HEDGE_REDUCTION": _pct(hedge["variance_reduction"]),
         "HEDGE_CORRELATION": f"{hedge['correlation']:.2f}",
-        "POOL_100": _pct(hedge["finite_pool_reduction"]["100"], 0),
-        "POOL_1000": _pct(hedge["finite_pool_reduction"]["1000"], 0),
-        "POOL_10000": _pct(hedge["finite_pool_reduction"]["10000"], 0),
         "PATHS": f"{study['longevity']['paths']:,}",
         "INTEREST": _pct(study["settings"]["interest"]),
     }
@@ -157,6 +164,18 @@ def context(study: dict) -> dict[str, str]:
     mortality_up = by_name["Mortality +10%"]
     values["MORTALITY_UP"] = mortality_up["scenario"]
     values["MORTALITY_UP_NPV"] = _money(mortality_up["npv"])
+    sized, on_trend = hedge["finite_pool_hedge"], hedge["finite_pool_reduction"]
+    for lives in ("100", "1000"):
+        values |= {
+            f"HEDGE_UNITS_{lives}": f"{sized[lives]['units']:.1f}",
+            f"SIZED_{lives}": _pct(sized[lives]["variance_reduction"]),
+            f"POOL_{lives}": _pct(on_trend[lives]),
+        }
+    values["HEDGE_POOL_ROWS"] = "\n".join(
+        f"| {int(lives):,} | {pool['units']:.1f} | {_pct(pool['variance_reduction'])} | "
+        f"{_pct(on_trend[lives])} |"
+        for lives, pool in sized.items()
+    )
     values["SENSITIVITY_ROWS"] = "\n".join(
         f"| {s['scenario']} | {_money(s['npv'])} | {_pct(s['margin'])} |"
         for s in test["sensitivities"]

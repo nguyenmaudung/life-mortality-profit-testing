@@ -9,6 +9,8 @@
 | 2027-01-01 | A separate AI reviewer (read-only) | Reviewed the code and published figures and listed findings |
 | 2027-01-01 | Anthropic Claude (Claude Code) | Checked those findings against the code and data, fixed the confirmed ones with tests and rebuilt the reports |
 | 2027-01-02 | Anthropic Claude (Claude Code) | Reproduced in Excel a finding from a separate AI review of the workbook checks, guarded the formulas and added a test |
+| 2027-01-02 | A separate AI reviewer (read-only) | Reviewed the code, published figures and workbook a second time and listed findings |
+| 2027-01-02 | Anthropic Claude (Claude Code) | Checked those findings against the code and data, fixed the confirmed ones with tests and rebuilt the reports |
 
 No person has reviewed the code line by line, and no credentialed actuary has reviewed the
 results.
@@ -23,12 +25,18 @@ results.
 - Known-answer tests: A + d a = 1, constant-mortality closed forms, prospective versus
   recursive reserves, loss variance by direct enumeration, zero profit on the valuation basis,
   a two-year profit test by hand, exact recovery of a synthetic Lee-Carter surface, drift and
-  volatility across a missing year, and Student-t quantiles of the simulated drift error.
+  volatility across a missing year, Student-t quantiles of the simulated drift error, life
+  expectancy of 1/m at a constant central rate, the finite-pool hedge as a squared correlation,
+  and IRRs far outside the usual range.
 - Tests re-derive the pricing table, the profit test with every sensitivity, the cohort life
   expectancies and the longevity simulation (same seed) from the committed fitted parameters,
-  and regenerate both documents from the committed JSON. Observed life expectancies, the model
-  fit, the backtest and the pandemic comparison need the raw archive; no test in CI covers
-  their published values, only a rerun of the pipeline does.
+  with the volatility and step diagnostics from k(t), regenerate both documents from the
+  committed JSON and compare every part of the committed workbook with a fresh one. Observed
+  life expectancies for earlier years, the model fit, the backtest and the pandemic comparison
+  need the raw archive; no test in CI covers their published values, only a rerun of the
+  pipeline does.
+- The pipeline compares period life expectancy at 65 recomputed from m(x) with each original
+  table's own figure (column e(x)Orig). The gap is stored in study.json and quoted in the README.
 - The main claims made in words (who won the backtest, the signs of the stresses, that the
   floor and the choice of copy matter little) are asserted in a test, so that new numbers
   cannot silently contradict the text.
@@ -37,7 +45,10 @@ results.
   were no formula errors and every check passed, and NPV, margin, IRR and payback matched
   Python at those inputs and under mortality, expense, premium, lapse and interest stresses.
   After the check formulas were guarded, mortality at 100%, 110% and 200% was recalculated
-  again with no error cell in the workbook. CI does not run Excel.
+  again with no error cell in the workbook. After the second review's changes it was
+  recalculated once more: every check passed at the delivered inputs, mortality at 110% and
+  200% gave no error cell, and at a $6,000 premium Excel and Python gave the same IRR. CI does
+  not run Excel.
 
 ## Issues found and fixed during build
 
@@ -58,12 +69,21 @@ results.
 | Workbook issue age and term looked editable but broke the model; payback and IRR could differ from Python | Blue input styling and unguarded formulas | Fixed labels and guarded formulas | `test_workbook_only_offers_inputs_that_work` |
 | This log said the tests re-derived the committed reports when they covered a few fields | Overstated control | Extend the tests and state what they do not cover | `test_longevity_results_are_re_derived_with_the_stored_seed` |
 | Under the +10% mortality stress the workbook's IRR and payback checks showed `#VALUE!` | The checks subtracted results that had become the text "n/a" or "none" | Guard the comparisons with `ISNUMBER` and show "Changed scenario" | `test_workbook_checks_survive_a_scenario_without_irr_or_payback` |
+| Small books showed a natural hedge that added risk, and mid-sized ones much less than it could remove | The sum assured was sized on the shared trend alone, ignoring random deaths | Also size it for each pool and report both | `test_a_finite_pool_takes_fewer_units_and_the_hedge_never_adds_risk` |
+| The app's whole life reserve curve dropped to zero at the end | A value was stored for a duration no life reaches | Whole life reserves stop at the start of the last year | `test_prospective_reserves_agree_with_the_recursion` |
+| Recomputed period life expectancy sat above the source tables' own figures | q came from a constant force of mortality while life expectancy added half a year | Use q = m / (1 + m/2) throughout and compare with the source | `test_a_constant_central_rate_gives_a_life_expectancy_of_one_over_m`, `test_the_expectancy_check_compares_every_table_with_its_source` |
+| The app showed IRR "n/a" at high premiums where the workbook gave a rate | The search stopped at a rate of 1,000% | Solve for the discount factor, which needs no upper bound | `test_irr_needs_no_bracket`, `test_irr_is_found_when_the_first_year_loss_is_tiny` |
+| The longevity range assumed independent yearly steps and reported no check of it | No diagnostic of the random-walk errors | Report their lag-1 correlation and the drift before and after 2009, with what they mean for the range | `test_step_diagnostics_show_a_change_of_drift`, `test_the_claims_written_in_words_still_hold` |
+| Life expectancy charts drew a line across the omitted year | The series skipped the year instead of leaving it empty | Add an empty point at each excluded year | `test_app_runs_and_shows_the_stored_results` |
+| The smallest year-to-year change in the data audit could include the excluded copy, and the text said "at the median age" for a median across ages | Only the later year of each pair was filtered | Filter both years and reword; the published figure did not change | `test_the_smallest_other_change_ignores_both_neighbours_of_a_copy` |
+| CI checked only a few cells of the committed workbook and did not re-derive the volatility | The workbook test compared two fresh files with each other | Compare the committed workbook part by part and re-derive the volatility | `test_the_committed_workbook_is_the_one_the_study_produces`, `test_pricing_table_and_cohort_figures_are_re_derived` |
 
 ## Limitations
 
 The flat table had lower backtest error for both sexes. The slower improvement scenario
 illustrates the uncertainty, and the original result remains visible. Which year the repeated
 table belongs to is unknown. The simulated range leaves out b(x), base-table, model and regime
-uncertainty. The profit test has no separate time-0 expense row. Population tables do not
-establish insured mortality. Lapses and expenses lack experience calibration. The one-factor
-model can overstate natural hedging. See the [README](../README.md) for scope.
+uncertainty and takes the yearly steps of k(t) to be independent. The profit test has no
+separate time-0 expense row. Population tables do not establish insured mortality. Lapses and
+expenses lack experience calibration. The one-factor model can overstate natural hedging. See
+the [README](../README.md) for scope.

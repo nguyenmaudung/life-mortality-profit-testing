@@ -29,6 +29,23 @@ class LeeCarter:
         """Increments of k(t) observed, less one for the fitted drift."""
         return len(self.years) - 2
 
+    @property
+    def innovations(self) -> np.ndarray:
+        """Steps of k(t) less the drift, which the random walk takes to be independent."""
+        return standardised_innovations(self.kt, self.years, self.drift)
+
+
+def standardised_innovations(kt: np.ndarray, years: np.ndarray, drift: float) -> np.ndarray:
+    """A step over a gap of h years is divided by sqrt(h), so each has variance sigma^2."""
+    gaps = np.diff(years)
+    return (np.diff(kt) - drift * gaps) / np.sqrt(gaps)
+
+
+def lag1_autocorrelation(values: np.ndarray) -> float:
+    """Sample correlation of each value with the one before it."""
+    centred = values - values.mean()
+    return float(centred[1:] @ centred[:-1] / (centred @ centred))
+
 
 def fit(m: np.ndarray, ages: np.ndarray, years: np.ndarray) -> LeeCarter:
     """Least-squares fit by singular value decomposition, with sum b = 1 and sum k = 0.
@@ -51,8 +68,8 @@ def fit(m: np.ndarray, ages: np.ndarray, years: np.ndarray) -> LeeCarter:
     scale = bx.sum()
     bx, kt = bx / scale, kt * scale
     drift = float((kt[-1] - kt[0]) / (years[-1] - years[0]))
-    innovations = (np.diff(kt) - drift * gaps) / np.sqrt(gaps)
-    sigma = float(np.sqrt(innovations @ innovations / (len(innovations) - 1)))
+    errors = standardised_innovations(kt, years, drift)
+    sigma = float(np.sqrt(errors @ errors / (len(errors) - 1)))
     explained = float(s[0] ** 2 / np.sum(s**2))
     return LeeCarter(ages, years, ax, bx, kt, drift, sigma, explained)
 

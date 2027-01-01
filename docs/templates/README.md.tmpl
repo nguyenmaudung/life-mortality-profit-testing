@@ -47,10 +47,11 @@ shows how a slower trend changes remaining years of life at age 65.
 
 The source archive holds the same table for {{REPEAT_FIRST}} and {{REPEAT_SECOND}}. Male m(x)
 is identical at all {{M_REPEAT_SAME}} ages. Female m(x) is identical at {{F_REPEAT_SAME}} ages
-and within {{F_REPEAT_GAP}} at the others. Every other pair of neighbouring years differs by at
-least {{OTHER_CHANGE}} at the median age. The pipeline detects the copy and leaves
-{{REPEAT_SECOND}} out of every fit, backtest and chart. Interpolating would add a year nobody
-observed, and the archive does not show which of the two years the table belongs to.
+and within {{F_REPEAT_GAP}} at the others. In every other pair of neighbouring years the median
+relative difference in m(x) across ages is at least {{OTHER_CHANGE}}. The pipeline detects the
+copy and leaves {{REPEAT_SECOND}} out of every fit, backtest and chart. Interpolating would add
+a year nobody observed, and the archive does not show which of the two years the table belongs
+to.
 
 | Male results | {{REPEAT_SECOND}} left out (used) | Copy kept | {{REPEAT_FIRST}} left out instead |
 |---|---:|---:|---:|
@@ -87,13 +88,25 @@ table, the form of the model or a change of regime. Only {{SHARE_BELOW_STATIC}} 
 below the no-improvement value, although the flat table won the backtest, so the real
 uncertainty is wider than this range.
 
+The random walk also takes the yearly steps of k(t) to be independent. In the fitted years the
+lag-1 correlation of the steps is {{M_STEP_RHO}} (male) and {{F_STEP_RHO}} (female). With
+{{STEPS}} steps, chance alone usually stays within ±{{STEP_BAND}}, so this does not reject
+independence, nor does it establish it. The male drift did slow, from {{M_DRIFT_BEFORE}} a year
+in 1997-2009 to {{M_DRIFT_RECENT}} in 2009-2019. If that persistence is real, the range is too
+narrow.
+
 Whole life insurance bought at age {{HEDGE_AGE}} with level annual premiums hedges part of the
 shared trend: a sum assured of {{HEDGE_UNITS}} per 1 of annual annuity removes
 {{HEDGE_REDUCTION}} of the systematic variance (paid-up cover would need {{HEDGE_PAID_UP}}).
-That covers systematic risk only. Once the random deaths on both books are counted, with as many
-policyholders as annuitants, the reduction is {{POOL_10000}} with 10,000 lives each,
-{{POOL_1000}} with 1,000 and {{POOL_100}} with 100. A negative figure means the hedge adds risk.
-The one-factor model also overstates how well real books hedge.
+That sizing ignores random deaths. With as many policyholders as annuitants, a small life book
+is noisy and the variance-minimising sum assured is smaller:
+
+| Lives in each book | Sum assured sized for the book | Variance removed | Removed with {{HEDGE_UNITS}}, sized on the trend alone |
+|---:|---:|---:|---:|
+{{HEDGE_POOL_ROWS}}
+
+A negative figure means the hedge adds risk: that comes from holding the trend-only sum assured
+in a small book. The one-factor model also overstates how well real books hedge.
 
 ![Longevity risk](reports/figures/longevity_risk.png)
 
@@ -142,7 +155,11 @@ flowchart LR
    {{F_HELD_FROM}} (female). The floor barely moves prices: the male age-30 term premium per
    1,000 is {{M_TERM30}} with it and {{M_TERM30_RAW}} without.
 4. **Life contingencies.** Annual premiums in advance, benefits at the end of the year of
-   death, prospective net premium reserves checked against the Fackler recursion.
+   death, prospective net premium reserves checked against the Fackler recursion. Rates become
+   probabilities as q = m / (1 + m/2), with deaths spread evenly over each year of age, which is
+   the relation the source tables satisfy. In all {{TABLES_CHECKED}} tables, period life
+   expectancy at 65 recomputed this way from m(x) is within {{E65_GAP}} years of the original
+   table's own figure (the archive's e(x)Orig column).
 5. **Pandemic.** The fit excludes 2020–2023. The model forecast a period life expectancy of
    {{M_COVID_FORECAST}} years for men aged 65 in 2020. The observed value was
    {{M_COVID_OBSERVED}}.
@@ -185,8 +202,8 @@ own copies. This repository publishes model parameters and results and omits the
 - Population mortality may differ from insured or annuitant experience. There is no select period.
 - The one-factor model cannot move young and old ages independently, and it lost to a flat
   table in the backtest ({{BT_SPAN}}).
-- The longevity range leaves out b(x), base-table, model and regime uncertainty, and no
-  improvement is projected at the oldest ages.
+- The longevity range leaves out b(x), base-table, model and regime uncertainty, takes the
+  yearly steps of k(t) to be independent, and projects no improvement at the oldest ages.
 - The source repeats one table; the study leaves one of the two years out and cannot recover
   the missing one.
 - No death counts or exposures, so k(t) is not refitted to deaths.

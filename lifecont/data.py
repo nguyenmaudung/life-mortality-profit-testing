@@ -5,7 +5,7 @@ import hashlib
 import io
 import zipfile
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -19,10 +19,13 @@ SEXES = {"male": "1", "female": "2"}
 # Bell and Miller's 1900-1999 historical series overlaps 1997-1999 with a different method.
 EXCLUDED_REFERENCES = {"427.1"}
 NATIONAL = {"Region": "0", "Residence": "0", "Ethnicity": "0", "SocDem": "0"}
-# Two years whose m(x) differ by under 0.1% at the median age hold the same table.
+# Two years whose m(x) have a median relative difference across ages under 0.1% hold the same
+# table.
 SAME_TABLE_TOLERANCE = 0.001
 # q(x) = m(x) / (1 + m(x) / 2) from age 1, within the five decimals the tables are given to.
 M_Q_TOLERANCE = 2e-5
+# The age at which each table's own life expectancy is kept, to check the model against.
+PUBLISHED_E_AGE = 65
 
 
 class DataError(ValueError):
@@ -34,6 +37,7 @@ class MortalityData:
     """Central death rates m[sex] with shape (ages 0-99, years 1997-2023).
 
     excluded_years repeat an earlier year's table, so no fit or comparison may use them.
+    published_e[sex] holds the source's own life expectancy at PUBLISHED_E_AGE, by year.
     """
 
     ages: np.ndarray
@@ -41,6 +45,7 @@ class MortalityData:
     m: dict[str, np.ndarray]
     audit: dict
     excluded_years: tuple[int, ...] = ()
+    published_e: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 def load_rows(path: Path = RAW_ZIP) -> list[dict[str, str]]:
@@ -73,6 +78,12 @@ def check_table(rows: list[dict[str, str]], label: str) -> np.ndarray:
     if np.any(np.abs(m[1:] / (1 + 0.5 * m[1:]) - q[1:]) > M_Q_TOLERANCE):
         raise DataError(f"{label}: m(x) and q(x) disagree")
     return m
+
+
+def source_expectancy(rows: list[dict[str, str]]) -> float:
+    """The original table's own life expectancy at PUBLISHED_E_AGE (column e(x)Orig)."""
+    (row,) = [r for r in rows if r["AgeInt"] == "1" and int(r["Age"]) == PUBLISHED_E_AGE]
+    return float(row["e(x)Orig"])
 
 
 def _median_change(a: np.ndarray, b: np.ndarray) -> float:
@@ -113,9 +124,10 @@ def load(path: Path = RAW_ZIP) -> MortalityData:
         grouped[(row["Sex"], int(row["Year1"]))].append(row)
 
     m: dict[str, np.ndarray] = {}
+    expectancy: dict[str, np.ndarray] = {}
     references: dict[str, dict[str, str]] = {}
     for sex, code in SEXES.items():
-        columns = []
+        columns, published = [], []
         references[sex] = {}
         for year in YEARS:
             table = grouped.get((code, int(year)), [])
@@ -124,7 +136,9 @@ def load(path: Path = RAW_ZIP) -> MortalityData:
                 raise DataError(f"{sex} {year}: expected one source table, found {refs}")
             references[sex][str(year)] = refs[0]
             columns.append(check_table(table, f"{sex} {year}"))
+            published.append(source_expectancy(table))
         m[sex] = np.column_stack(columns)
+        expectancy[sex] = np.array(published)
 
     repeats = [{"sex": sex, **pair} for sex in SEXES for pair in repeated_tables(m[sex], YEARS)]
     excluded = sorted({pair["years"][1] for pair in repeats})
@@ -132,7 +146,7 @@ def load(path: Path = RAW_ZIP) -> MortalityData:
         _median_change(m[sex][:, k], m[sex][:, k + 1])
         for sex in SEXES
         for k in range(len(YEARS) - 1)
-        if int(YEARS[k + 1]) not in excluded
+        if not {int(YEARS[k]), int(YEARS[k + 1])} & set(excluded)
     ]
     audit = {
         "source": "Human Life-Table Database, http://www.lifetable.de (original tables: NCHS)",
@@ -162,4 +176,5 @@ def load(path: Path = RAW_ZIP) -> MortalityData:
         m=m,
         audit=audit,
         excluded_years=tuple(excluded),
+        published_e=expectancy,
     )

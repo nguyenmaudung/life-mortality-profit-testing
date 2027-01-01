@@ -31,9 +31,9 @@ from $831 to -$287 per policy at the same premium and reserves.
 
 | Question | Male | Female |
 |---|---|---|
-| Period life expectancy at 65, 2023 table | 18.20 | 20.72 |
-| Cohort aged 65 in 2024, with projected improvement | 19.35 | 21.67 |
-| Same, at the slower 2009-2019 trend | 18.83 | 21.47 |
+| Period life expectancy at 65, 2023 table | 18.19 | 20.71 |
+| Cohort aged 65 in 2024, with projected improvement | 19.34 | 21.66 |
+| Same, at the slower 2009-2019 trend | 18.83 | 21.46 |
 | Backtest 2010-2019 without 2017, RMSE of ln m: Lee-Carter | 0.1139 | 0.0805 |
 | Backtest 2010-2019 without 2017, RMSE of ln m: no improvement | 0.0828 | 0.0658 |
 
@@ -47,17 +47,18 @@ shows how a slower trend changes remaining years of life at age 65.
 
 The source archive holds the same table for 2016 and 2017. Male m(x)
 is identical at all 100 ages. Female m(x) is identical at 60 ages
-and within 0.00016 at the others. Every other pair of neighbouring years differs by at
-least 0.58% at the median age. The pipeline detects the copy and leaves
-2017 out of every fit, backtest and chart. Interpolating would add a year nobody
-observed, and the archive does not show which of the two years the table belongs to.
+and within 0.00016 at the others. In every other pair of neighbouring years the median
+relative difference in m(x) across ages is at least 0.58%. The pipeline detects the
+copy and leaves 2017 out of every fit, backtest and chart. Interpolating would add
+a year nobody observed, and the archive does not show which of the two years the table belongs
+to.
 
 | Male results | 2017 left out (used) | Copy kept | 2016 left out instead |
 |---|---:|---:|---:|
 | Drift of k(t) a year | -0.533 | -0.510 | -0.533 |
 | Random-walk volatility | 0.527 | 0.471 | 0.528 |
-| Cohort life expectancy at 65 | 19.347 | 19.357 | 19.347 |
-| Term premium for a 5.0% margin | $2,670.13 | $2,670.97 | $2,670.13 |
+| Cohort life expectancy at 65 | 19.340 | 19.350 | 19.340 |
+| Term premium for a 5.0% margin | $2,670.13 | $2,670.98 | $2,670.13 |
 | Annuity 99.5th percentile above mean | 3.25% | 3.06% | 3.25% |
 
 ### Term insurance profit test
@@ -83,8 +84,8 @@ payment. The product is lapse-supported, which is a risk if policyholders keep t
 ### Annuity longevity risk
 
 A male annuity of 1 a year from age 65, paid in advance and discounted at 4.5%, is worth
-12.2344 on the 2023 table, 12.7003 with projected improvement (3.8%
-more) and 12.4923 at the slower trend. Across 5,000 simulated index paths the 99.5th
+12.2326 on the 2023 table, 12.6985 with projected improvement (3.8%
+more) and 12.4905 at the slower trend. Across 5,000 simulated index paths the 99.5th
 percentile is 3.25% above the mean. This is a run-off measure, not a one-year capital
 figure. Pooling diversifies individual deaths. The shared trend remains. Risk per annuitant falls
 from 11.1% of the mean with 10 lives to 1.28% with 10,000, against a floor of
@@ -96,13 +97,27 @@ table, the form of the model or a change of regime. Only 0.36% of paths end
 below the no-improvement value, although the flat table won the backtest, so the real
 uncertainty is wider than this range.
 
+The random walk also takes the yearly steps of k(t) to be independent. In the fitted years the
+lag-1 correlation of the steps is 0.29 (male) and 0.22 (female). With
+21 steps, chance alone usually stays within ±0.43, so this does not reject
+independence, nor does it establish it. The male drift did slow, from -0.733 a year
+in 1997-2009 to -0.292 in 2009-2019. If that persistence is real, the range is too
+narrow.
+
 Whole life insurance bought at age 45 with level annual premiums hedges part of the
 shared trend: a sum assured of 17.4 per 1 of annual annuity removes
 84.6% of the systematic variance (paid-up cover would need 22.7).
-That covers systematic risk only. Once the random deaths on both books are counted, with as many
-policyholders as annuitants, the reduction is 73% with 10,000 lives each,
-12% with 1,000 and -59% with 100. A negative figure means the hedge adds risk.
-The one-factor model also overstates how well real books hedge.
+That sizing ignores random deaths. With as many policyholders as annuitants, a small life book
+is noisy and the variance-minimising sum assured is smaller:
+
+| Lives in each book | Sum assured sized for the book | Variance removed | Removed with 17.4, sized on the trend alone |
+|---:|---:|---:|---:|
+| 100 | 2.1 | 1.1% | -59.4% |
+| 1,000 | 10.0 | 27.0% | 12.4% |
+| 10,000 | 16.2 | 72.9% | 72.5% |
+
+A negative figure means the hedge adds risk: that comes from holding the trend-only sum assured
+in a small book. The one-factor model also overstates how well real books hedge.
 
 ![Longevity risk](reports/figures/longevity_risk.png)
 
@@ -111,13 +126,13 @@ The one-factor model also overstates how well real books hedge.
 | Sex | Age | Whole life, per 1,000 | 20-year term, per 1,000 | Life annuity-due |
 |---|---|---|---|---|
 | male | 30 | 6.79 | 2.69 | 20.058 |
-| male | 40 | 10.36 | 4.61 | 18.718 |
+| male | 40 | 10.37 | 4.61 | 18.717 |
 | male | 50 | 16.54 | 8.82 | 16.778 |
-| male | 60 | 27.37 | 17.36 | 14.197 |
-| female | 30 | 5.27 | 1.42 | 20.692 |
-| female | 40 | 8.31 | 2.73 | 19.465 |
-| female | 50 | 13.47 | 5.46 | 17.688 |
-| female | 60 | 22.65 | 11.98 | 15.217 |
+| male | 60 | 27.38 | 17.36 | 14.196 |
+| female | 30 | 5.27 | 1.42 | 20.691 |
+| female | 40 | 8.31 | 2.73 | 19.464 |
+| female | 50 | 13.48 | 5.46 | 17.687 |
+| female | 60 | 22.66 | 11.98 | 15.216 |
 
 These net premiums use **population** mortality. Underwriting can change the risk profile
 of insured lives, and actual premiums also depend on expenses and margins.
@@ -158,9 +173,13 @@ flowchart LR
    96 (female). The floor barely moves prices: the male age-30 term premium per
    1,000 is 2.690 with it and 2.698 without.
 4. **Life contingencies.** Annual premiums in advance, benefits at the end of the year of
-   death, prospective net premium reserves checked against the Fackler recursion.
+   death, prospective net premium reserves checked against the Fackler recursion. Rates become
+   probabilities as q = m / (1 + m/2), with deaths spread evenly over each year of age, which is
+   the relation the source tables satisfy. In all 54 tables, period life
+   expectancy at 65 recomputed this way from m(x) is within 0.010 years of the original
+   table's own figure (the archive's e(x)Orig column).
 5. **Pandemic.** The fit excludes 2020–2023. The model forecast a period life expectancy of
-   18.31 years for men aged 65 in 2020. The observed value was
+   18.30 years for men aged 65 in 2020. The observed value was
    17.03.
 
 ## Run it
@@ -201,8 +220,8 @@ own copies. This repository publishes model parameters and results and omits the
 - Population mortality may differ from insured or annuitant experience. There is no select period.
 - The one-factor model cannot move young and old ages independently, and it lost to a flat
   table in the backtest (2010-2019 without 2017).
-- The longevity range leaves out b(x), base-table, model and regime uncertainty, and no
-  improvement is projected at the oldest ages.
+- The longevity range leaves out b(x), base-table, model and regime uncertainty, takes the
+  yearly steps of k(t) to be independent, and projects no improvement at the oldest ages.
 - The source repeats one table; the study leaves one of the two years out and cannot recover
   the missing one.
 - No death counts or exposures, so k(t) is not refitted to deaths.

@@ -52,21 +52,25 @@ def irr(cash_flows: np.ndarray) -> float | None:
     signs = np.sign(cash_flows[cash_flows != 0])
     if signs.size == 0 or signs[0] > 0 or np.count_nonzero(np.diff(signs)) != 1:
         return None
-    years = np.arange(1, len(cash_flows) + 1)
+    # In the discount factor x = 1 / (1 + rate) the value is a polynomial with one change of
+    # sign, so it has exactly one positive root: negative below it, positive above (Descartes).
+    # No bound on the rate is needed, and trimming zeros only removes a power of x.
+    flows = np.trim_zeros(cash_flows)
 
-    def value(rate: float) -> float:
-        return float(np.sum(cash_flows / (1 + rate) ** years))
+    def negative(x: float) -> bool:
+        # Above 1, divide by the highest power of x so that a large x cannot overflow.
+        return bool((np.polyval(flows[::-1], x) if x <= 1 else np.polyval(flows, 1 / x)) < 0)
 
-    low, high = -0.99, 10.0
-    if value(low) * value(high) > 0:
-        return None
+    low, high = 0.0, 1.0
+    while negative(high):
+        high *= 2
     for _ in range(200):
         middle = 0.5 * (low + high)
-        if value(low) * value(middle) <= 0:
-            high = middle
-        else:
+        if negative(middle):
             low = middle
-    return 0.5 * (low + high)
+        else:
+            high = middle
+    return float(2 / (low + high) - 1)
 
 
 def profit_test(

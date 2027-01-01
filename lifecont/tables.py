@@ -37,8 +37,14 @@ def taper_sensitivity(bx: np.ndarray, ages: np.ndarray, omega: int = OMEGA) -> n
 
 
 def q_from_log_m(log_m: np.ndarray) -> np.ndarray:
-    """Death probability under a constant force of mortality within each year of age."""
-    return -np.expm1(-np.exp(log_m))
+    """Death probability from ln m, with deaths spread evenly over each year of age.
+
+    q = m / (1 + m / 2) is the relation the source tables satisfy (data.check_table tests
+    it), and the extra half year in life_expectancy rests on the same assumption. The cap
+    only matters if m reaches 2.
+    """
+    m = np.exp(log_m)
+    return np.minimum(m / (1 + 0.5 * m), 1.0)
 
 
 def cohort_q(q_by_year: np.ndarray, first_age: int, age: int) -> np.ndarray:
@@ -62,5 +68,5 @@ def survival(q: np.ndarray) -> np.ndarray:
 
 
 def life_expectancy(q: np.ndarray) -> float:
-    """Complete expectation of life, curtate expectation plus one half."""
+    """Complete expectation of life: curtate plus half a year for the year of death."""
     return float(np.cumprod(1 - q).sum() + 0.5)

@@ -108,6 +108,28 @@ def finite_pool_reduction(
     return float(1 - hedged / unhedged)
 
 
+def finite_pool_hedge(
+    annuity_mean: np.ndarray,
+    annuity_variance: np.ndarray,
+    policy_mean: np.ndarray,
+    policy_variance: np.ndarray,
+    lives: int,
+) -> dict:
+    """The minimum-variance units for two books of `lives` lives each, and what they remove.
+
+    h = -Cov(E[Z|path], E[L|path]) / (Var(E[L|path]) + E[Var(L|path)] / lives). Random deaths
+    among the policyholders make each unit noisier in a small book, so h is smaller there. It
+    tends to the units of minimum_variance_hedge as the books grow, and the reduction is never
+    negative.
+    """
+    covariance = np.cov(annuity_mean, policy_mean, ddof=0)[0, 1]
+    units = float(-covariance / (np.var(policy_mean) + np.mean(policy_variance) / lives))
+    reduction = finite_pool_reduction(
+        annuity_mean, annuity_variance, policy_mean, policy_variance, units, lives
+    )
+    return {"units": units, "variance_reduction": reduction}
+
+
 def simulate(model: LeeCarter, n_paths: int, seed: int) -> np.ndarray:
     """Index changes long enough for the youngest fitted age to reach OMEGA."""
     horizon = OMEGA - int(model.ages[0]) + 1

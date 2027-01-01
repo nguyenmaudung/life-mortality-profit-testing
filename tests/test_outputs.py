@@ -2,6 +2,7 @@
 
 import json
 import re
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 from PIL import Image
 from streamlit.testing.v1 import AppTest
 
-from lifecont import excel, leecarter, pipeline, profit, report, tables
+from lifecont import actuarial, excel, leecarter, pipeline, profit, report, tables
 from lifecont.basis import Basis
 from lifecont.pipeline import ROOT
 
@@ -83,6 +84,12 @@ def test_pricing_table_and_cohort_figures_are_re_derived():
         model, jump_off = stored_model(sex), bases[sex].jump_off_log_m
         stored = STUDY["mortality"][sex]
         assert stored["drift"] == pytest.approx((model.kt[-1] - model.kt[0]) / model.span)
+        errors = model.innovations
+        assert stored["sigma"] == pytest.approx(np.sqrt(errors @ errors / (len(errors) - 1)))
+        assert_matches(
+            pipeline._rounded(pipeline.step_diagnostics(model)), stored["step_diagnostics"]
+        )
+        assert stored["e65_observed"]["2023"] == pytest.approx(stored["e65_static"])
         for key, value in pipeline.cohort_figures(model, jump_off).items():
             assert value == pytest.approx(stored[key], rel=1e-7), key
         assert_matches(
@@ -145,6 +152,20 @@ def test_the_claims_written_in_words_still_hold():
     male = STUDY["longevity"]["by_sex"]["male"]
     assert male["share_below_static"] < 0.01
     assert male["natural_hedge"]["units"] < male["natural_hedge"]["paid_up_units"]
+    for sex in SEXES:
+        section = STUDY["mortality"][sex]
+        steps = section["step_diagnostics"]
+        # Persistence that chance could explain, and a drift that slowed.
+        assert 0 < steps["lag1_autocorrelation"] < steps["independence_band"]
+        assert steps["drift_before"] < section["drift_recent"] < 0
+        hedge = STUDY["longevity"]["by_sex"][sex]["natural_hedge"]
+        sized, on_trend = hedge["finite_pool_hedge"], hedge["finite_pool_reduction"]
+        units = [pool["units"] for pool in sized.values()]
+        assert units == sorted(units) and units[-1] < hedge["units"]
+        assert all(0 <= sized[n]["variance_reduction"] >= on_trend[n] for n in sized)
+        assert on_trend["100"] < 0  # an oversized hedge adds risk to a small book
+    # The conversion from m(x) reproduces the source's own life expectancy.
+    assert STUDY["data_quality"]["expectancy_against_source"]["largest_gap"] < 0.02
 
 
 def test_documents_have_no_unfilled_tokens_and_quote_the_reports(tmp_path: Path) -> None:
@@ -234,6 +255,17 @@ def test_workbook_checks_survive_a_scenario_without_irr_or_payback():
         assert formula.endswith(',"Changed scenario")')
 
 
+def parts(path: Path) -> dict[str, bytes]:
+    """The files inside a workbook, unpacked so that the zip library's version cannot matter."""
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def test_the_committed_workbook_is_the_one_the_study_produces(tmp_path):
+    excel.write_workbook(tmp_path / "a.xlsx", STUDY["profit_test"])
+    assert parts(ROOT / "reports" / "profit_test.xlsx") == parts(tmp_path / "a.xlsx")
+
+
 def test_workbook_bytes_are_reproducible(tmp_path):
     excel.write_workbook(tmp_path / "a.xlsx", STUDY["profit_test"])
     excel.write_workbook(tmp_path / "b.xlsx", STUDY["profit_test"])
@@ -282,6 +314,15 @@ def test_app_runs_and_shows_the_stored_results() -> None:
     assert not app.exception
     app.selectbox(key="price_product").set_value("Whole life").run()
     assert not app.exception
+    # The whole life curve runs from issue age 40 to the start of age 120 and ends at v - P.
+    specs = [json.loads(element.proto.spec) for element in app.get("plotly_chart")]
+    by_title = {spec["layout"]["title"]["text"]: spec["data"] for spec in specs}
+    (curve,) = by_title["Net premium reserve"]
+    premium = actuarial.net_premium(stored_basis("female").q_from_age(40), 0.045)
+    assert len(curve["y"]) == tables.OMEGA - 40 + 1
+    assert curve["y"][-1] == pytest.approx(1000 * (1 / 1.045 - premium))
+    observed = by_title["Period life expectancy at 65"][0]
+    assert observed["y"][observed["x"].index(2017)] is None  # a break, not a drawn line
     app.slider(key="lapses").set_value(0).run()
     assert not app.exception
     assert [card.value for card in app.metric[:4]] == expected

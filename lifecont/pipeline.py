@@ -22,6 +22,7 @@ PRICING_AGES = (30, 40, 50, 60)
 ISSUE_AGE = 40
 ANNUITY_AGE = 65
 HEDGE_AGE = 45
+HEDGE_POOLS = (100, 1_000, 10_000)  # lives in each book
 N_PATHS = 5_000
 SEED = 42
 
@@ -92,9 +93,26 @@ def backtest(md: data.MortalityData, sex: str) -> dict:
     }
 
 
+def drift_between(model: leecarter.LeeCarter, first: int, last: int) -> float:
+    """Average yearly change of the fitted k(t) from one observed year to a later one."""
+    start, end = (int(np.flatnonzero(model.years == year)[0]) for year in (first, last))
+    return float((model.kt[end] - model.kt[start]) / (last - first))
+
+
 def recent_drift(model: leecarter.LeeCarter) -> float:
-    start = int(np.flatnonzero(model.years == RECENT_FROM)[0])
-    return float((model.kt[-1] - model.kt[start]) / (model.years[-1] - RECENT_FROM))
+    return drift_between(model, RECENT_FROM, int(model.years[-1]))
+
+
+def step_diagnostics(model: leecarter.LeeCarter) -> dict:
+    """How well the fitted years support the random walk's independent steps."""
+    errors = model.innovations
+    return {
+        "steps": len(errors),
+        "lag1_autocorrelation": leecarter.lag1_autocorrelation(errors),
+        # The usual large-sample 95% band for the correlation of independent values.
+        "independence_band": 1.96 / float(np.sqrt(len(errors))),
+        "drift_before": drift_between(model, int(model.years[0]), RECENT_FROM),
+    }
 
 
 def cohort_figures(model: leecarter.LeeCarter, jump_off_log_m: np.ndarray) -> dict:
@@ -144,6 +162,7 @@ def mortality_section(md: data.MortalityData, sex: str, model: leecarter.LeeCart
         "ax": model.ax.tolist(),
         "bx": model.bx.tolist(),
         "kt": model.kt.tolist(),
+        "step_diagnostics": step_diagnostics(model),
         "projection": {
             "jump_off_year": JUMP_OFF_YEAR,
             "bx": basis.bx.tolist(),
@@ -320,22 +339,19 @@ def natural_hedge(
     paid_up = longevity.minimum_variance_hedge(
         annuity_mean, longevity.whole_life_loss_moments(paths, INTEREST)[0]
     )
-    annuity_variance = annuity_second - annuity_mean**2
+    books = (annuity_mean, annuity_second - annuity_mean**2, policy_mean, policy_variance)
     return {
         "insurance_age": HEDGE_AGE,
         "annual_premium_per_1000": 1000 * premium,
         **hedge,
         "paid_up_units": paid_up["units"],
+        # With random deaths: the units above, sized on the shared trend alone, and then
+        # units re-sized for each pool.
         "finite_pool_reduction": {
-            str(lives): longevity.finite_pool_reduction(
-                annuity_mean,
-                annuity_variance,
-                policy_mean,
-                policy_variance,
-                hedge["units"],
-                lives,
-            )
-            for lives in (100, 1_000, 10_000)
+            str(n): longevity.finite_pool_reduction(*books, hedge["units"], n) for n in HEDGE_POOLS
+        },
+        "finite_pool_hedge": {
+            str(n): longevity.finite_pool_hedge(*books, n) for n in HEDGE_POOLS
         },
     }
 
@@ -365,6 +381,27 @@ def headline_figures(md: data.MortalityData) -> dict:
     return figures
 
 
+def expectancy_against_source(md: data.MortalityData) -> dict:
+    """Recomputed period life expectancy less the figure each source table publishes.
+
+    The model reads m(x) only, so this checks how it turns rates into a life expectancy.
+    """
+    age = data.PUBLISHED_E_AGE
+    gaps = np.array(
+        [
+            observed_e(md, sex, int(year), age) - published
+            for sex in data.SEXES
+            for year, published in zip(md.years, md.published_e[sex], strict=True)
+        ]
+    )
+    return {
+        "age": age,
+        "tables": len(gaps),
+        "mean_gap": float(gaps.mean()),
+        "largest_gap": float(np.abs(gaps).max()),
+    }
+
+
 def data_quality(md: data.MortalityData) -> dict:
     """The repeated tables found by the checks and what the choice about them changes."""
     repeats = md.audit.get("repeated_tables", [])
@@ -373,6 +410,7 @@ def data_quality(md: data.MortalityData) -> dict:
         "excluded_years": list(md.excluded_years),
         "repeated_tables": repeats,
         "smallest_other_median_change": md.audit.get("smallest_other_median_change"),
+        "expectancy_against_source": expectancy_against_source(md),
         "sensitivity": {
             "published": headline_figures(md),
             "repeated_table_kept": headline_figures(replace(md, excluded_years=())),

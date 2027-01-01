@@ -8,6 +8,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+from lifecont.ui import with_gaps  # noqa: E402
+
 BLUE, ORANGE, GREY = "#1f4e79", "#d95f02", "#5f6b7a"
 
 
@@ -26,14 +28,17 @@ def _save(figure, path: Path) -> None:
 
 def life_expectancy(study: dict, path: Path) -> None:
     figure, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
+    excluded = study["settings"]["excluded_years"]
     for axis, sex in zip(axes, ("male", "female"), strict=True):
         section = study["mortality"][sex]
-        years = [int(y) for y in section["e65_observed"]]
-        axis.plot(years, list(section["e65_observed"].values()), color="black", label="Observed")
+        observed = section["e65_observed"]
+        years = [int(y) for y in observed]
+        axis.plot(
+            *with_gaps(years, observed.values(), excluded), color="black", label="Observed"
+        )
         test = section["backtest"]
         axis.plot(
-            test["test_years"],
-            test["e65_lee_carter"],
+            *with_gaps(test["test_years"], test["e65_lee_carter"], excluded),
             color=ORANGE,
             label=f"Lee-Carter fitted to {test['fit_years'][1]}",
         )

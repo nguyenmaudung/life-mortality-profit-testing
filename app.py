@@ -12,7 +12,7 @@ import streamlit as st
 from lifecont import actuarial, profit
 from lifecont.basis import Basis
 from lifecont.tables import life_expectancy
-from lifecont.ui import COLORS, chart, line_chart
+from lifecont.ui import COLORS, chart, line_chart, with_gaps
 
 ROOT = Path(__file__).resolve().parent
 REPO_URL = "https://github.com/nguyenmaudung/life-mortality-profit-testing"
@@ -76,11 +76,14 @@ def mortality_tab(study: dict, sex: str) -> None:
     test_years = test["test_years"]
     observed = section["e65_observed"]
     pandemic = section["pandemic"]
+    excluded = study["settings"]["excluded_years"]
     st.plotly_chart(
         line_chart(
             {
-                "Observed": ([int(y) for y in observed], observed.values()),
-                "Backtest (fitted 1997-2009)": (test_years, test["e65_lee_carter"]),
+                "Observed": with_gaps([int(y) for y in observed], observed.values(), excluded),
+                "Backtest (fitted 1997-2009)": with_gaps(
+                    test_years, test["e65_lee_carter"], excluded
+                ),
                 "Forecast (fitted 1997-2019)": (
                     [int(y) for y in pandemic],
                     [v["forecast"] for v in pandemic.values()],
@@ -94,7 +97,6 @@ def mortality_tab(study: dict, sex: str) -> None:
         ),
         theme=None,
     )
-    excluded = study["settings"]["excluded_years"]
     if excluded:
         st.caption(
             f"{', '.join(map(str, excluded))} is not plotted or fitted: the source archive "
@@ -300,21 +302,55 @@ def longevity_tab(study: dict, sex: str) -> None:
         hide_index=True,
     )
     hedge = section["natural_hedge"]
-    pool = hedge["finite_pool_reduction"]
     st.info(
         f"Whole life insurance bought at {hedge['insurance_age']} with level annual premiums, "
         f"with a sum assured of {hedge['units']:.1f} per 1 of annual annuity, removes "
         f"{100 * hedge['variance_reduction']:.0f}% of the systematic variance (correlation "
-        f"{hedge['correlation']:.2f}). With random deaths on both books counted, the reduction "
-        f"is {100 * pool['10000']:.0f}% with 10,000 lives each, {100 * pool['1000']:.0f}% with "
-        f"1,000 and {100 * pool['100']:.0f}% with 100; a negative figure means added risk. A "
-        "one-factor model overstates how well this works."
+        f"{hedge['correlation']:.2f}). Random deaths make a small life book noisy, so it calls "
+        "for less cover, as the table shows. A one-factor model overstates how well this works."
     )
+    hedge_table(hedge)
     st.caption(
         "Simulated: yearly noise and the uncertainty in the drift and volatility of k(t). Not "
         "simulated: b(x), the base table, model form and regime change. "
         f"{100 * section['share_below_static']:.2f}% of paths fall below the value with no "
         "improvement."
+    )
+    fitted = study["mortality"][sex]
+    steps = fitted["step_diagnostics"]
+    st.caption(
+        "Yearly steps of k(t) are taken to be independent. In the fitted years their lag-1 "
+        f"correlation is {steps['lag1_autocorrelation']:.2f} (chance alone usually stays within "
+        f"±{steps['independence_band']:.2f}) and the drift slowed from "
+        f"{steps['drift_before']:.2f} a year in 1997-2009 to {fitted['drift_recent']:.2f} in "
+        "2009-2019. If that persistence is real, this range is too narrow."
+    )
+
+
+def hedge_table(hedge: dict) -> None:
+    """The hedge once random deaths count, sized for each pool or on the shared trend."""
+    sized = hedge["finite_pool_hedge"]
+    on_trend = f"Removed with {hedge['units']:.1f}"
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Lives in each book": [int(n) for n in sized],
+                "Sum assured sized for the book": [pool["units"] for pool in sized.values()],
+                "Removed with that sum": [pool["variance_reduction"] for pool in sized.values()],
+                on_trend: [hedge["finite_pool_reduction"][n] for n in sized],
+            }
+        ),
+        column_config={
+            "Lives in each book": st.column_config.NumberColumn(format="localized"),
+            "Sum assured sized for the book": st.column_config.NumberColumn(format="%.1f"),
+            "Removed with that sum": st.column_config.NumberColumn(format="percent"),
+            on_trend: st.column_config.NumberColumn(format="percent"),
+        },
+        hide_index=True,
+    )
+    st.caption(
+        "Share of the variance per annuitant removed, with as many policyholders as "
+        "annuitants. A negative share means the hedge adds risk."
     )
 
 
@@ -338,8 +374,9 @@ def data_tab(audit: dict) -> None:
         )
     st.markdown(
         "**Limitations**\n\nPopulation mortality may differ from insured experience. The "
-        "one-factor model lost to a flat table in the backtest. Lapses and expenses are "
-        "assumptions. Rates are level. The study omits capital, tax and reinsurance.\n\n"
+        "one-factor model lost to a flat table in the backtest. The longevity range takes "
+        "yearly mortality shocks to be independent. Lapses and expenses are assumptions. "
+        "Rates are level. The study omits capital, tax and reinsurance.\n\n"
         "**Disclosure (ASOP 56 / 23 / 41)**\n\nOpenAI Codex and Anthropic Claude assisted "
         "with code and first drafts. Tested, deterministic Python generates the figures. "
         "No credentialed actuary has reviewed the results. Educational use only."

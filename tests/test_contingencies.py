@@ -38,8 +38,14 @@ def test_prospective_reserves_agree_with_the_recursion(term):
     q = gompertz_q()
     prospective = actuarial.reserves(q, RATE, term)
     assert prospective[0] == pytest.approx(0.0, abs=1e-12)
-    assert prospective[-1] == 0.0
     assert actuarial.reserves_by_recursion(q, RATE, term) == pytest.approx(prospective, abs=1e-9)
+    if term is None:
+        # Nobody outlives the table: the curve ends at v - P, not at a zero past the last age.
+        assert len(prospective) == len(q)
+        assert prospective[-1] == pytest.approx(1 / (1 + RATE) - actuarial.net_premium(q, RATE))
+    else:
+        assert len(prospective) == term + 1
+        assert prospective[-1] == 0.0
 
 
 def test_loss_variance_matches_direct_enumeration():
@@ -111,6 +117,41 @@ def test_irr_of_a_known_cash_flow():
     assert profit.irr(np.zeros(3)) is None
 
 
+@pytest.mark.parametrize(
+    "flows, rate",
+    [
+        ([-1.0, 30.0], 29.0),
+        ([-1000.0, 1.0], -0.999),
+        ([0.0, -100.0, 0.0, 121.0, 0.0], 0.1),
+    ],
+    ids=["above 1000 percent", "near minus 100 percent", "zeros at both ends"],
+)
+def test_irr_needs_no_bracket(flows, rate):
+    assert profit.irr(np.array(flows)) == pytest.approx(rate)
+
+
+def test_irr_is_found_when_the_first_year_loss_is_tiny():
+    q, a = gompertz_q(), profit.Assumptions()
+    # The first year's result is linear in the premium: pick the premium that loses 1.
+    low, high = (profit.profit_test(q, g, a)["profit_signature"][0] for g in (1_000.0, 2_000.0))
+    result = profit.profit_test(q, 1_000.0 + 1_000.0 * (-1.0 - low) / (high - low), a)
+    flows = result["profit_signature"]
+    assert flows[0] == pytest.approx(-1.0) and np.all(flows[1:] > 0)
+    assert result["irr"] > 10
+    discount = (1 + result["irr"]) ** -np.arange(1.0, a.term + 1)
+    assert flows @ discount == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_constant_central_rate_gives_a_life_expectancy_of_one_over_m():
+    # Holds only if q and the half year share one assumption about deaths within the year.
+    for m in (0.02, 0.4):
+        q = tables.q_from_log_m(np.full(3_000, np.log(m)))
+        assert q[0] == pytest.approx(m / (1 + m / 2))
+        q[-1] = 1.0
+        assert tables.life_expectancy(q) == pytest.approx(1 / m)
+    assert tables.q_from_log_m(np.log([2.0, 5.0])) == pytest.approx([1.0, 1.0])
+
+
 def test_annuity_moments_match_the_single_life_functions():
     q = gompertz_q(65)
     paths = np.column_stack([q, q])
@@ -165,6 +206,25 @@ def test_random_deaths_dilute_a_hedge_until_both_books_are_large():
     }
     assert reduction[10] < 0 < reduction[10_000] < reduction[10**12]
     assert reduction[10**12] == pytest.approx(hedge["variance_reduction"])
+
+
+def test_a_finite_pool_takes_fewer_units_and_the_hedge_never_adds_risk():
+    annuity = np.array([12.0, 12.4, 12.8, 13.2])
+    policy = np.array([0.30, 0.26, 0.25, 0.20])
+    books = annuity, np.full(4, 20.0), policy, np.full(4, 0.03)
+    covariance = np.cov(annuity, policy, ddof=0)[0, 1]
+    units = []
+    for lives in (1, 10, 10_000, 10**12):
+        best = longevity.finite_pool_hedge(*books, lives)
+        units.append(best["units"])
+        # Closed form: the squared correlation of the two books' averages.
+        spread = (np.var(annuity) + 20.0 / lives) * (np.var(policy) + 0.03 / lives)
+        assert best["variance_reduction"] == pytest.approx(covariance**2 / spread)
+        for nudge in (-0.01, 0.01):
+            other = longevity.finite_pool_reduction(*books, best["units"] + nudge, lives)
+            assert other < best["variance_reduction"]
+    assert units == sorted(units)
+    assert units[-1] == pytest.approx(longevity.minimum_variance_hedge(annuity, policy)["units"])
 
 
 @pytest.mark.parametrize("uncertain, quantile", [(True, 4.032), (False, 2.576)])
