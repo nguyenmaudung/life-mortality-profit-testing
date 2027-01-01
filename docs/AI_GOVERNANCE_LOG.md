@@ -8,6 +8,7 @@
 | 2027-01-01 | OpenAI Codex | Updated the app, browser theme, charts and documentation, expanded tests and checked the rebuilt report files |
 | 2027-01-01 | A separate AI reviewer (read-only) | Reviewed the code and published figures and listed findings |
 | 2027-01-01 | Anthropic Claude (Claude Code) | Checked those findings against the code and data, fixed the confirmed ones with tests and rebuilt the reports |
+| 2027-01-02 | Anthropic Claude (Claude Code) | Reproduced in Excel a finding from a separate AI review of the workbook checks, guarded the formulas and added a test |
 
 No person has reviewed the code line by line, and no credentialed actuary has reviewed the
 results.
@@ -32,9 +33,11 @@ results.
   floor and the choice of copy matter little) are asserted in a test, so that new numbers
   cannot silently contradict the text.
 - The pipeline was run twice and gave byte-identical reports, figures, workbook and documents.
-- The rebuilt workbook was recalculated in Microsoft Excel: no formula errors, every check
-  passed, and NPV, margin, IRR and payback matched Python at the delivered inputs and under
-  mortality, expense, premium, lapse and interest stresses. CI does not run Excel.
+- The rebuilt workbook was recalculated in Microsoft Excel: at the delivered inputs there
+  were no formula errors and every check passed, and NPV, margin, IRR and payback matched
+  Python at those inputs and under mortality, expense, premium, lapse and interest stresses.
+  After the check formulas were guarded, mortality at 100%, 110% and 200% was recalculated
+  again with no error cell in the workbook. CI does not run Excel.
 
 ## Issues found and fixed during build
 
@@ -54,6 +57,7 @@ results.
 | IRR reported a rate for cash flows that start positive | Only sign changes were counted | Require the first flow to be negative | `test_irr_of_a_known_cash_flow` |
 | Workbook issue age and term looked editable but broke the model; payback and IRR could differ from Python | Blue input styling and unguarded formulas | Fixed labels and guarded formulas | `test_workbook_only_offers_inputs_that_work` |
 | This log said the tests re-derived the committed reports when they covered a few fields | Overstated control | Extend the tests and state what they do not cover | `test_longevity_results_are_re_derived_with_the_stored_seed` |
+| Under the +10% mortality stress the workbook's IRR and payback checks showed `#VALUE!` | The checks subtracted results that had become the text "n/a" or "none" | Guard the comparisons with `ISNUMBER` and show "Changed scenario" | `test_workbook_checks_survive_a_scenario_without_irr_or_payback` |
 
 ## Limitations
 

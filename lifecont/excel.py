@@ -289,14 +289,19 @@ def build_workbook(test: dict) -> Workbook:
         _cell(checks, f"A{row}", label)
         _cell(checks, f"B{row}", formula, LINK, number_format)
         _cell(checks, f"C{row}", expected, INPUT, number_format)
-        _cell(checks, f"D{row}", f"=ABS(B{row}-C{row})<={tolerance}")
+        # A changed input can turn a result into text: IRR "n/a", payback year "none".
+        _cell(
+            checks,
+            f"D{row}",
+            f'=IF(ISNUMBER(B{row}),ABS(B{row}-C{row})<={tolerance},"Changed scenario")',
+        )
     _cell(
         checks,
         f"A{len(rows) + 3}",
-        "Expected values are the Python results at the delivered inputs; "
-        "the checks fail by design once an input is changed.",
+        "Expected values are the Python results at the delivered inputs. A changed input can make "
+        "a check read FALSE, or Changed scenario when there is no number to compare.",
     )
-    _widths(checks, [40, 18, 18, 10])
+    _widths(checks, [40, 18, 18, 20])
 
     book.calculation.fullCalcOnLoad = True
     book.properties.creator = "life-mortality-profit-testing"

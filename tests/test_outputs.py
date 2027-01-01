@@ -205,6 +205,35 @@ def test_workbook_only_offers_inputs_that_work():
     assert flows["B5"].value.startswith("=IF(AND(SUM(R10:R29)=1,Q29>0),")
 
 
+def test_workbook_checks_survive_a_scenario_without_irr_or_payback():
+    """CI has no Excel: show the scenario yields no number, then that the checks guard for it."""
+    test = STUDY["profit_test"]
+    priced = np.array(test["q"])
+    stressed = profit.profit_test(
+        np.minimum(1.0, 1.1 * priced),  # Mortality +10%, as the ProfitTest sheet applies it
+        test["gross_premium"],
+        profit.Assumptions(**test["assumptions"]),
+        reserve_q=priced,
+    )
+    assert stressed["irr"] is None and stressed["payback_year"] is None
+
+    book = openpyxl.load_workbook(ROOT / "reports" / "profit_test.xlsx")
+    flows, checks = book["ProfitTest"], book["Checks"]
+    # The result cells that Excel fills with a word when there is no number.
+    text_cells = {
+        f"=ProfitTest!{cell.coordinate}"
+        for cell in flows["B"]
+        if '"n/a"' in str(cell.value) or '"none"' in str(cell.value)
+    }
+    assert text_cells == {"=ProfitTest!B5", "=ProfitTest!B6"}
+    rows = [r for r in range(2, checks.max_row + 1) if checks[f"B{r}"].value in text_cells]
+    assert len(rows) == len(text_cells)
+    for row in rows:
+        formula = checks[f"D{row}"].value
+        assert formula.startswith(f"=IF(ISNUMBER(B{row}),ABS(B{row}-C{row})<=")
+        assert formula.endswith(',"Changed scenario")')
+
+
 def test_workbook_bytes_are_reproducible(tmp_path):
     excel.write_workbook(tmp_path / "a.xlsx", STUDY["profit_test"])
     excel.write_workbook(tmp_path / "b.xlsx", STUDY["profit_test"])
