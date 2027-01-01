@@ -8,13 +8,19 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-BLUE, ORANGE, GREY = "#1f77b4", "#ff7f0e", "#7f7f7f"
+BLUE, ORANGE, GREY = "#1f4e79", "#d95f02", "#5f6b7a"
 
 
 def _save(figure, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    for axis in figure.axes:
+        axis.set_axisbelow(True)
+        axis.grid(axis="y", color="#e4e9ef")
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.spines[["bottom", "left"]].set_color("#bfcad6")
+        axis.title.set_color("#1c2430")
     figure.tight_layout()
-    figure.savefig(path, dpi=130, metadata={"Software": None})
+    figure.savefig(path, dpi=180, metadata={"Software": None})
     plt.close(figure)
 
 
@@ -40,10 +46,10 @@ def life_expectancy(study: dict, path: Path) -> None:
             linestyle="--",
             label=f"Lee-Carter fitted to {study['settings']['fit_years'][1]}",
         )
-        axis.set_title(f"{sex.title()}: period life expectancy at 65")
-        axis.grid(alpha=0.3)
-    axes[0].set_ylabel("years")
-    axes[0].legend(frameon=False)
+        axis.set_title(f"{sex.title()} period life expectancy at 65")
+        axis.set_xlabel("Calendar year")
+    axes[0].set_ylabel("Remaining life (years)")
+    axes[0].legend(frameon=False, fontsize=9, loc="upper left")
     _save(figure, path)
 
 
@@ -53,10 +59,10 @@ def improvement_pattern(study: dict, path: Path) -> None:
     for sex, colour in (("male", BLUE), ("female", ORANGE)):
         axis.plot(ages, study["mortality"][sex]["bx"], color=colour, label=sex.title())
     axis.axhline(0, color=GREY, linewidth=1)
-    axis.set_title("b(x): how strongly each age moves with the mortality index")
-    axis.set_xlabel("age")
+    axis.set_title("Mortality sensitivity by age")
+    axis.set_xlabel("Age (years)")
+    axis.set_ylabel("b(x), log mortality change per index unit")
     axis.legend(frameon=False)
-    axis.grid(alpha=0.3)
     _save(figure, path)
 
 
@@ -67,10 +73,10 @@ def profit_signature(study: dict, path: Path) -> None:
     values = np.array(test["profit_signature"])
     axis.bar(years, values, color=np.where(values < 0, ORANGE, BLUE))
     axis.axhline(0, color=GREY, linewidth=1)
-    axis.set_title(f"Profit signature per policy: {test['product']}")
-    axis.set_xlabel("policy year")
-    axis.set_ylabel("USD")
-    axis.grid(alpha=0.3, axis="y")
+    axis.set_title(f"Profit per policy · {test['product']}")
+    axis.set_xlabel("Policy year")
+    axis.set_xticks(years)
+    axis.set_ylabel("Expected profit (USD)")
     _save(figure, path)
 
 
@@ -78,22 +84,26 @@ def longevity_risk(study: dict, path: Path) -> None:
     section = study["longevity"]["by_sex"]["male"]
     figure, (left, right) = plt.subplots(1, 2, figsize=(11, 4))
     edges = np.array(section["histogram"]["edges"])
-    left.bar(edges[:-1], section["histogram"]["counts"], width=np.diff(edges), align="edge")
+    left.bar(
+        edges[:-1], section["histogram"]["counts"], width=np.diff(edges), align="edge", color=BLUE
+    )
     left.axvline(section["annuity_central"], color="black", label="Central projection")
     left.axvline(section["annuity_static"], color=ORANGE, label="No improvement")
-    left.set_title("Male annuity at 65: value across simulated trends")
-    left.set_xlabel("present value of 1 a year")
-    left.legend(frameon=False)
+    left.set_title("Male annuity values at age 65")
+    left.set_xlabel("Present value per dollar paid annually")
+    left.set_ylabel("Simulated paths (count)")
+    left.legend(frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0.16, 1))
     lives = [int(n) for n in section["pooled_sd_over_mean"]]
-    right.plot(lives, [100 * v for v in section["pooled_sd_over_mean"].values()], marker="o")
+    right.plot(
+        lives, [100 * v for v in section["pooled_sd_over_mean"].values()], marker="o", color=BLUE
+    )
     floor = 100 * section["systematic_floor_over_mean"]
     right.axhline(floor, color=ORANGE, linestyle="--", label="Longevity floor")
     right.set_xscale("log")
     right.set_title("Risk per annuitant against pool size")
-    right.set_xlabel("annuitants in the pool")
-    right.set_ylabel("standard deviation, % of mean")
+    right.set_xlabel("Annuitants in pool (log scale)")
+    right.set_ylabel("Standard deviation (% of mean)")
     right.legend(frameon=False)
-    right.grid(alpha=0.3)
     _save(figure, path)
 
 

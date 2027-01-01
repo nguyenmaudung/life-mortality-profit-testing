@@ -5,6 +5,7 @@ Standard library only, so the Pages workflow needs no installation step.
 
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,8 +58,10 @@ def build(out_dir: Path = ROOT / "site") -> Path:
         target = out_dir / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
+    theme = tomllib.loads((ROOT / ".streamlit/config.toml").read_text(encoding="utf-8"))["theme"]
     config = {
         "entrypoint": "app.py",
+        "streamlitConfig": {f"theme.{key}": value for key, value in theme.items()},
         "requirements": REQUIREMENTS,
         "files": {name: {"url": f"./{name}"} for name in names},
     }

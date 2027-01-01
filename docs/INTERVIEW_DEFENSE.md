@@ -1,14 +1,14 @@
 # Interview defense
 
-Study this until you can answer without it. Numbers are filled in by the pipeline.
+The pipeline fills these notes from the published study results.
 
 ## 30-second pitch
 
-"I built a mortality projection on US life tables from 1997 to 2023 and used it to price and
-reserve life insurance, profit-test a 20-year term policy and measure annuity longevity risk.
-The result I learned most from is the backtest: Lee-Carter fitted to 2009 predicted the next
-decade worse than assuming no improvement at all, so I show a slower-trend scenario next to
-the model."
+“I used US life tables to explore how mortality affects insurance prices, reserves and
+annuity costs. The term policy earns $831 in present value at a 5.0% margin, but
+the *Mortality +10%* scenario takes that to -$287. That sensitivity matters
+because a flat table beat Lee-Carter in the backtest for both sexes. I’d show the slower
+trend alongside the central projection before relying on either for a pricing decision.”
 
 ## Questions
 
@@ -39,16 +39,17 @@ the model."
 12. **Why do more lapses help?** No cash value is paid, so the reserve is released on lapse
     (NPV $922 with 1.5x lapses, $551 with half). This is
     lapse-supported pricing, and persistency improving would hurt.
-13. **Which assumption matters most?** Mortality: 10% higher experience gives NPV
-    -$287.
+13. **Which published stress gives the lowest NPV?** The *Mortality +10%* scenario
+    gives -$287 at the original premium and reserve basis. The stresses use
+    different sizes, so ranking them does not establish their relative likelihood.
 14. **Can diversification remove longevity risk?** Only the random part. Per-annuitant risk
     falls from 11.1% (10 lives) to 1.14% (10,000) with a floor of 1.09%.
 15. **Does life insurance hedge annuities?** Partly: correlation -0.92, and
     84.0% variance reduction here. A one-factor model overstates this, because
     the insured and the annuitants are assumed to improve together.
-16. **What did you do yourself and what did AI do?** Answer truthfully: the code and drafts
-    were written with AI assistants. Before an interview, re-derive the formulas below, change
-    inputs in the workbook, and be able to explain each result.
+16. **What did AI contribute?** Anthropic Claude and OpenAI Codex assisted with code, tests
+    and drafts. The pipeline generates the numbers. The tests check selected calculations
+    and consistency, while the actuarial assumptions still require professional judgment.
 
 ## Formulas
 
@@ -64,5 +65,5 @@ the model."
 
 ## Do it by hand once
 
-With q constant at 0.02 and i = 4.5%, compute A = q / (i + q), a = (1 + i) / (i + q) and
+With constant mortality q and i = 4.5%, compute A = q / (i + q), a = (1 + i) / (i + q) and
 P = q / (1 + i). Then check A + d a = 1.

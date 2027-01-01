@@ -12,23 +12,27 @@ import streamlit as st
 from lifecont import actuarial, profit
 from lifecont.basis import Basis
 from lifecont.tables import life_expectancy
+from lifecont.ui import COLORS, chart, line_chart
 
 ROOT = Path(__file__).resolve().parent
 REPO_URL = "https://github.com/nguyenmaudung/life-mortality-profit-testing"
 FITTED_AGES = np.arange(20, 100)
 
-st.set_page_config(page_title="Life mortality and profit testing", layout="wide")
+st.set_page_config(page_title="Life mortality and profit testing", page_icon="📊", layout="wide")
 
 
 def load_study() -> dict:
+    """Read the published results and fitted parameters."""
     return json.loads((ROOT / "reports" / "study.json").read_text(encoding="utf-8"))
 
 
 def load_audit() -> dict:
+    """Read validation results without accessing the source archive."""
     return json.loads((ROOT / "reports" / "data_audit.json").read_text(encoding="utf-8"))
 
 
 def basis_for(study: dict, sex: str, trend: str) -> Basis:
+    """Select a projection from the fitted parameters in the study."""
     section = study["mortality"][sex]
     projection = section["projection"]
     drift = {"1997-2019 trend": section["drift"], "2009-2019 trend": section["drift_recent"]}.get(
@@ -43,15 +47,25 @@ def basis_for(study: dict, sex: str, trend: str) -> Basis:
     )
 
 
-def line_chart(series: dict[str, tuple], title: str, x_title: str, y_title: str) -> go.Figure:
-    figure = go.Figure()
-    for name, (x, y) in series.items():
-        figure.add_trace(go.Scatter(x=list(x), y=list(y), mode="lines", name=name))
-    figure.update_layout(title=title, xaxis_title=x_title, yaxis_title=y_title, height=380)
-    return figure
+def headline(test: dict) -> None:
+    """Keep the published case visible while users change individual assumptions."""
+    st.title("Life mortality, reserves and profit testing")
+    st.write("How do changes in mortality affect insurance prices, profits and annuity costs?")
+    premium, npv, margin, irr = st.columns(4)
+    premium.metric("Annual gross premium", f"${test['gross_premium']:,.2f}", border=True)
+    npv.metric("Net present value", f"${test['npv']:,.0f}", border=True)
+    margin.metric("Base profit margin", f"{test['margin']:.1%}", border=True)
+    irr.metric("Internal rate of return", f"{test['irr']:.1%}", border=True)
+    st.caption(
+        f"Published base case · {test['product']} · "
+        f"${test['assumptions']['sum_assured']:,.0f} cover · USD per policy. "
+        "The cards stay fixed as you explore scenarios."
+    )
 
 
 def mortality_tab(study: dict, sex: str) -> None:
+    """Compare observed period life expectancy with both forecasts."""
+    st.caption("Compare observed life expectancy with the forecasts and check the backtest error.")
     section = study["mortality"][sex]
     left, middle, right = st.columns(3)
     left.metric("e65, 2023 table", f"{section['e65_observed']['2023']:.2f}")
@@ -73,27 +87,34 @@ def mortality_tab(study: dict, sex: str) -> None:
                 ),
             },
             "Period life expectancy at 65",
-            "calendar year",
-            "years",
-        )
+            "Calendar year",
+            "Remaining life (years)",
+            "%{fullData.name} · %{y:.2f} years",
+            years=True,
+        ),
+        theme=None,
     )
     st.warning(
-        "Backtest 2010-2019: Lee-Carter fitted to 2009 had an RMSE of ln m of "
-        f"{test['lee_carter']['rmse_log_m']:.4f}, against "
-        f"{test['no_improvement']['rmse_log_m']:.4f} for simply holding the 2009 table. "
-        "US improvement slowed after 2010."
+        f"**The flat table had lower error in {test['test_years'][0]}–{test['test_years'][1]}.** "
+        f"Root mean square error in log mortality was {test['no_improvement']['rmse_log_m']:.4f} "
+        f"with the {test['fit_years'][1]} table and {test['lee_carter']['rmse_log_m']:.4f} "
+        "with Lee-Carter. US mortality improvement slowed during the test period."
     )
     st.plotly_chart(
         line_chart(
             {"b(x)": (FITTED_AGES, section["bx"])},
-            "How strongly each age moves with the mortality index",
-            "age",
-            "b(x)",
-        )
+            "Mortality sensitivity by age",
+            "Age (years)",
+            "Log mortality change per index unit",
+            "Age %{x} · b(x) = %{y:.4f}",
+        ),
+        theme=None,
     )
 
 
 def pricing_tab(study: dict, sex: str, interest: float) -> None:
+    """Explore net premiums and prospective reserves on the stored basis."""
+    st.caption("Change the issue age, cover or mortality trend to compare premiums and reserves.")
     left, middle, right = st.columns(3)
     age = left.slider("Issue age", 20, 70, 40, key="price_age")
     product = middle.selectbox("Product", ["20-year term", "Whole life"], key="price_product")
@@ -114,10 +135,13 @@ def pricing_tab(study: dict, sex: str, interest: float) -> None:
     st.plotly_chart(
         line_chart(
             {"Net premium reserve": (np.arange(len(values)), values)},
-            "Reserve per 1,000 of sum assured",
-            "policy year",
-            "reserve",
-        )
+            "Net premium reserve",
+            "Policy year",
+            "Reserve (USD per $1,000 of cover)",
+            "Reserve · $%{y:,.2f}",
+            years=True,
+        ),
+        theme=None,
     )
     st.caption(
         "Net premiums on population mortality (no expenses or margin). Insured lives usually "
@@ -125,7 +149,34 @@ def pricing_tab(study: dict, sex: str, interest: float) -> None:
     )
 
 
+def scenario_table(test: dict) -> None:
+    """Display and export the same published base case and sensitivity results."""
+    base = {"scenario": "Base case", "npv": test["npv"], "margin": test["margin"]}
+    results = pd.DataFrame([base, *test["sensitivities"]]).rename(
+        columns={"scenario": "Scenario", "npv": "NPV (USD)", "margin": "Profit margin"}
+    )
+    st.subheader("Published profit scenarios")
+    st.caption("These scenarios hold the premium and reserves fixed at the published values.")
+    st.dataframe(
+        results,
+        column_config={
+            "NPV (USD)": st.column_config.NumberColumn(format="dollar"),
+            "Profit margin": st.column_config.NumberColumn(format="percent"),
+        },
+        hide_index=True,
+    )
+    st.download_button(
+        "Download profit scenarios (CSV)",
+        results.to_csv(index=False),
+        file_name="profit_scenarios.csv",
+        mime="text/csv",
+        on_click="ignore",
+    )
+
+
 def profit_tab(study: dict) -> None:
+    """Show the adjustable policy and fixed scenario comparison separately."""
+    st.caption("Stress the priced policy and see when later profits recover the initial loss.")
     test = study["profit_test"]
     base = profit.Assumptions(**test["assumptions"])
     st.subheader(test["product"])
@@ -166,21 +217,33 @@ def profit_tab(study: dict) -> None:
     three.metric("IRR", "n/a" if result["irr"] is None else f"{100 * result['irr']:.1f}%")
     four.metric("Discounted payback year", result["payback_year"] or "none")
     years = np.arange(1, assumptions.term + 1)
-    figure = go.Figure(go.Bar(x=years, y=result["profit_signature"]))
-    figure.update_layout(
-        title="Profit signature per policy issued",
-        xaxis_title="policy year",
-        yaxis_title="USD",
-        height=380,
+    signature = result["profit_signature"]
+    bars = go.Bar(
+        x=years.tolist(),
+        y=signature.tolist(),
+        marker_color=[COLORS[1] if value < 0 else COLORS[0] for value in signature],
     )
-    st.plotly_chart(figure)
+    st.plotly_chart(
+        chart(
+            go.Figure(bars),
+            "Profit per policy issued",
+            "Policy year",
+            "Expected profit (USD)",
+            "Profit · $%{y:,.2f}",
+            years=True,
+        ),
+        theme=None,
+    )
     st.caption(
         "Reserves stay on the priced mortality at the valuation rate. More lapses raise profit "
-        "here because no cash value is paid: the product is lapse-supported."
+        "here because the product pays no cash value on lapse."
     )
+    scenario_table(test)
 
 
 def longevity_tab(study: dict, sex: str) -> None:
+    """Summarize simulated annuity values, pooling and the natural hedge."""
+    st.caption("See how much risk remains when more annuitants share the same mortality trend.")
     section = study["longevity"]["by_sex"][sex]
     one, two, three, four = st.columns(4)
     one.metric("Annuity at 65, no improvement", f"{section['annuity_static']:.3f}")
@@ -190,22 +253,31 @@ def longevity_tab(study: dict, sex: str) -> None:
 
     edges = np.array(section["histogram"]["edges"])
     centres = 0.5 * (edges[:-1] + edges[1:])
-    figure = go.Figure(go.Bar(x=centres, y=section["histogram"]["counts"]))
-    figure.update_layout(
-        title=f"Annuity value across {study['longevity']['paths']:,} simulated trends",
-        xaxis_title="present value of 1 a year",
-        yaxis_title="paths",
-        height=360,
+    bars = go.Bar(x=centres.tolist(), y=section["histogram"]["counts"])
+    st.plotly_chart(
+        chart(
+            go.Figure(bars),
+            f"Annuity values across {study['longevity']['paths']:,} simulated trends",
+            "Present value (USD per $1 paid annually)",
+            "Simulated paths (count)",
+            "Bin centre $%{x:.3f} · %{y:,d} paths",
+        ),
+        theme=None,
     )
-    st.plotly_chart(figure)
     pools = section["pooled_sd_over_mean"]
     st.dataframe(
         pd.DataFrame(
             {
                 "Annuitants": [int(n) for n in pools],
-                "Standard deviation, % of mean": [100 * v for v in pools.values()],
+                "Standard deviation as a share of mean": list(pools.values()),
             }
         ),
+        column_config={
+            "Annuitants": st.column_config.NumberColumn(format="localized"),
+            "Standard deviation as a share of mean": st.column_config.NumberColumn(
+                format="percent"
+            ),
+        },
         hide_index=True,
     )
     hedge = section["natural_hedge"]
@@ -218,34 +290,50 @@ def longevity_tab(study: dict, sex: str) -> None:
 
 
 def data_tab(audit: dict) -> None:
+    """Explain the source, automated checks and limits of the study."""
+    st.caption("Review the source tables, validation checks and limits on using these results.")
     st.markdown(
-        "Source: [Human Life-Table Database](http://www.lifetable.de), US population tables "
-        "from the National Center for Health Statistics."
+        "The [Human Life-Table Database](http://www.lifetable.de) provides US population "
+        "tables from the National Center for Health Statistics."
     )
-    st.write(f"{audit['tables_checked']} annual tables checked:")
+    st.subheader(f"{audit['tables_checked']} annual tables checked")
     for check in audit["checks"]:
         st.write(f"- {check}")
     st.markdown(
-        "**Limitations:** population mortality, not insured lives; one-factor model that "
-        "failed its 2010-2019 backtest against a flat table; lapses and expenses are "
-        "assumptions; level interest rates; no capital, tax or reinsurance.\n\n"
-        "**Disclosure (ASOP 56 / 23 / 41):** code and text were written with AI assistants. "
-        "Numbers come from tested, deterministic Python. No human code review and no review by "
-        "a credentialed actuary. Educational use only."
+        "**Limitations**\n\nPopulation mortality may differ from insured experience. The "
+        "one-factor model lost to a flat table in the backtest. Lapses and expenses are "
+        "assumptions. Rates are level. The study omits capital, tax and reinsurance.\n\n"
+        "**Disclosure (ASOP 56 / 23 / 41)**\n\nOpenAI Codex and Anthropic Claude assisted "
+        "with code and first drafts. Tested, deterministic Python generates the figures. "
+        "No credentialed actuary has reviewed the results. Educational use only."
     )
 
 
 def main() -> None:
+    """Render the shared study summary and all five sections."""
     study, audit = load_study(), load_audit()
     with st.sidebar:
         st.header("Settings")
         sex = st.radio("Sex", ["male", "female"], key="sex")
-        interest = st.slider("Interest rate, %", 1.0, 8.0, 4.5, 0.25, key="interest") / 100
-        st.caption("Interest applies to pricing; the profit test has its own rates.")
-        st.markdown(f"[Source code and method]({REPO_URL})")
+        rate = 100 * study["settings"]["interest"]
+        interest = st.slider("Interest rate, %", 1.0, 8.0, rate, 0.25, key="interest") / 100
+        st.caption("Interest applies to pricing only. The profit test uses a fixed male profile.")
+        st.divider()
+        st.header("About")
+        st.markdown(
+            "Price life cover and track reserves.  \n"
+            "Stress term profits and explore annuity risk."
+        )
+        first, last = audit["years"]
+        st.markdown(
+            f"US NCHS tables, {first}–{last} via the "
+            "[Human Life-Table Database](http://www.lifetable.de)"
+        )
+        st.write("Lee-Carter projection and discounted cash flows.")
+        st.markdown(f"[Code]({REPO_URL}) · [Portfolio](https://nguyenmaudung.github.io)")
+        st.caption("Built with AI coding assistants; figures come from tested code.")
 
-    st.title("Life mortality, reserves and profit testing")
-    st.caption("US population life tables 1997-2023, Lee-Carter projection, life contingencies")
+    headline(study["profit_test"])
     mortality, pricing, profits, longevity, data_view = st.tabs(
         ["Mortality", "Pricing and reserves", "Profit test", "Longevity risk", "Data and limits"]
     )

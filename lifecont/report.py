@@ -14,8 +14,10 @@ def _pct(value: float, digits: int = 1) -> str:
 
 
 def context(study: dict) -> dict[str, str]:
+    """Format model results and assumptions for the published documents."""
     male, female = study["mortality"]["male"], study["mortality"]["female"]
     test = study["profit_test"]
+    assumptions = test["assumptions"]
     annuity = study["longevity"]["by_sex"]["male"]
     values: dict[str, str] = {}
     for sex, section in (("M", male), ("F", female)):
@@ -37,6 +39,12 @@ def context(study: dict) -> dict[str, str]:
             f"{sex}_E65_2023": f"{section['e65_observed']['2023']:.2f}",
         }
     values |= {
+        "PRODUCT": test["product"],
+        "COVER": _money(assumptions["sum_assured"]),
+        "EARNED": _pct(assumptions["earned_rate"]),
+        "HURDLE": _pct(assumptions["hurdle_rate"], 0),
+        "SEED": str(study["longevity"]["seed"]),
+        "OMEGA": str(study["settings"]["omega"]),
         "PREMIUM": f"${test['gross_premium']:,.2f}",
         "NET_PREMIUM": f"${test['net_premium_valuation_basis']:,.2f}",
         "NPV": _money(test["npv"]),
@@ -62,7 +70,9 @@ def context(study: dict) -> dict[str, str]:
     by_name = {s["scenario"]: s for s in test["sensitivities"]}
     values["LAPSE_UP_NPV"] = _money(by_name["Lapses x1.5"]["npv"])
     values["LAPSE_DOWN_NPV"] = _money(by_name["Lapses x0.5"]["npv"])
-    values["MORTALITY_UP_NPV"] = _money(by_name["Mortality +10%"]["npv"])
+    mortality_up = by_name["Mortality +10%"]
+    values["MORTALITY_UP"] = mortality_up["scenario"]
+    values["MORTALITY_UP_NPV"] = _money(mortality_up["npv"])
     values["SENSITIVITY_ROWS"] = "\n".join(
         f"| {s['scenario']} | {_money(s['npv'])} | {_pct(s['margin'])} |"
         for s in test["sensitivities"]

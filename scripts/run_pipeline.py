@@ -16,6 +16,7 @@ def main() -> None:
     excel.write_workbook(ROOT / "reports" / "profit_test.xlsx", study["profit_test"])
     plots.write_all(study, ROOT / "reports" / "figures")
     values = report.context(study)
+    values["TABLES_CHECKED"] = str(md.audit["tables_checked"])
     templates = ROOT / "docs" / "templates"
     report.render(templates / "README.md.tmpl", ROOT / "README.md", values)
     report.render(
