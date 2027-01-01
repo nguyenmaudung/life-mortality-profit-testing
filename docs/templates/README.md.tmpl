@@ -6,7 +6,7 @@ See how changes in US mortality affect life insurance premiums, reserves, term p
 [![Live app](https://img.shields.io/badge/live-app-1f4e79)](https://nguyenmaudung-life-mortality.streamlit.app)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-1f4e79)
 
-Live demo: LIVE_DEMO_URL
+**Live demo:** https://nguyenmaudung-life-mortality.streamlit.app (if it is asleep, press the wake-up button)
 
 [Run in your browser](https://nguyenmaudung.github.io/life-mortality-profit-testing/) ·
 [Explore the Excel formulas](reports/profit_test.xlsx) · [View the results JSON](reports/study.json)
