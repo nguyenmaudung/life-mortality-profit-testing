@@ -21,6 +21,13 @@ PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Life mortality and profit testing</title>
+<meta name="description" content="Lee-Carter mortality, reserves, profit test and longevity risk.">
+<meta property="og:title" content="Life mortality and profit testing">
+<meta property="og:description"
+      content="Lee-Carter mortality, reserves, profit test and longevity risk.">
+<meta property="og:type" content="website">
+<meta property="og:image"
+      content="https://raw.githubusercontent.com/nguyenmaudung/life-mortality-profit-testing/main/reports/figures/profit_signature.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@{version}/build/stlite.css">
 </head>
 <body>
