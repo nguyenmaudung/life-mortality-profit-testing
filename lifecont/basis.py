@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from lifecont.leecarter import LeeCarter, central_log_m
-from lifecont.tables import OMEGA, cohort_q, kannisto_extend, q_from_log_m
+from lifecont.tables import cohort_q, kannisto_extend, q_from_log_m, taper_sensitivity
 
 HORIZON = 101
 
@@ -26,20 +26,31 @@ class Basis:
     ) -> "Basis":
         """floor_bx removes projected deterioration at ages whose fitted b(x) is negative.
 
-        US mortality at ages 23-36 rose over the 2010s (drug overdoses), and the unfloored
-        model would extend that rise for a century.
+        US mortality at many young adult ages rose over the 2010s (drug overdoses), and the
+        fitted b(x) is also slightly negative at the oldest ages. The unfloored model would
+        extend both for a century.
         """
         bx = np.clip(model.bx, 0.0, None) if floor_bx else model.bx
         return cls(model.ages, bx, jump_off_log_m, model.drift, year)
 
-    def surface(self, improvement: bool = True) -> np.ndarray:
-        """q by age (20..OMEGA) and projection year (1..HORIZON).
+    def log_m(self, horizon: int = HORIZON, improvement: bool = True) -> np.ndarray:
+        """ln m by age (20..OMEGA) and projection year (1..horizon).
 
+        The jump-off table is closed to OMEGA once with a Kannisto curve and b(x) tapers to
+        zero there. With b(x) >= 0 and a falling k(t), no rate ever rises with time.
         improvement=False repeats the jump-off table, the "static" basis.
         """
         drift = self.drift if improvement else 0.0
-        log_m = central_log_m(self.bx, drift, self.jump_off_log_m, HORIZON)
-        return q_from_log_m(kannisto_extend(log_m, self.ages, OMEGA))
+        return central_log_m(
+            taper_sensitivity(self.bx, self.ages),
+            drift,
+            kannisto_extend(self.jump_off_log_m, self.ages),
+            horizon,
+        )
+
+    def surface(self, improvement: bool = True) -> np.ndarray:
+        """q by age (20..OMEGA) and projection year (1..HORIZON)."""
+        return q_from_log_m(self.log_m(improvement=improvement))
 
     def q_from_age(self, age: int, improvement: bool = True) -> np.ndarray:
         """q for a life aged `age` at the start of the year after the jump-off year."""

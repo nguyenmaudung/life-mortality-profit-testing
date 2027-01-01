@@ -29,9 +29,9 @@ FIXED_TIME = datetime.datetime(2027, 1, 1)
 
 INPUT_ROWS = [
     # key, label, number format, note
-    ("issue_age", "Issue age", "0", "Male, cover starts at the beginning of 2024"),
+    ("issue_age", "Issue age", "0", "Fixed: q(x) is for this male age from 2024"),
     ("sum_assured", "Sum assured (USD)", WHOLE, "Paid at the end of the year of death"),
-    ("term", "Term (years)", "0", "The sheets are laid out for this term"),
+    ("term", "Term (years)", "0", "Fixed: the sheets are laid out for this term"),
     ("premium", "Gross annual premium (USD)", MONEY, "Solved in Python for the target margin"),
     ("valuation_interest", "Valuation interest rate", RATE, "Net premium reserve basis"),
     ("earned_rate", "Earned interest rate", RATE, "Return on reserves and cash flows"),
@@ -45,6 +45,8 @@ INPUT_ROWS = [
     ("expense_inflation", "Expense inflation", RATE, "Assumption"),
     ("mortality_multiplier", "Experience mortality multiplier", RATE, "100% = as priced"),
 ]
+# Shown for information: the q(x) column and the sheet layout depend on them.
+FIXED_ROWS = {"issue_age", "term"}
 
 
 def _cell(sheet, ref: str, value, font: Font = PLAIN, number_format: str | None = None):
@@ -88,11 +90,16 @@ def build_workbook(test: dict) -> Workbook:
     checks = book.create_sheet("Checks")
 
     _cell(readme, "A1", f"Profit test: {test['product']}", TITLE)
+    basis = test["basis"]
+    first_year, last_year = basis["fit_years"]
+    left_out = ", ".join(map(str, basis["excluded_years"]))
+    improvement = f"{first_year}-{last_year}" + (f" (without {left_out})" if left_out else "")
     notes = [
-        "Change the blue cells on the Inputs sheet; every other figure is a formula.",
-        "Blue = input, black = formula, green = link to another sheet, yellow = key input.",
+        "Change the blue cells on the Inputs sheet. Issue age and term are fixed.",
+        "Blue = input, black = formula or fixed value, green = link, yellow = key input.",
         "Death probabilities (Reserves column C) come from the Python Lee-Carter basis:",
-        "the 2023 US male population table with 1997-2019 improvement, b(x) floored at zero.",
+        f"the {basis['jump_off_year']} US male population table with {improvement} "
+        "improvement, b(x) floored at zero.",
         "Source data: Human Life-Table Database, http://www.lifetable.de (NCHS tables).",
         "Population mortality is heavier than insured-lives mortality; this is a teaching",
         "model, not a pricing basis. Built with AI assistants; no human review is claimed.",
@@ -105,7 +112,8 @@ def build_workbook(test: dict) -> Workbook:
     ref: dict[str, str] = {}
     for row, (key, label, number_format, note) in enumerate(INPUT_ROWS, start=2):
         _cell(inputs, f"A{row}", label)
-        value = _cell(inputs, f"B{row}", values[key], INPUT, number_format)
+        font = PLAIN if key in FIXED_ROWS else INPUT
+        value = _cell(inputs, f"B{row}", values[key], font, number_format)
         if key in {"premium", "mortality_multiplier", "lapse_later_years", "earned_rate"}:
             value.fill = KEY
         _cell(inputs, f"C{row}", note)
@@ -179,6 +187,8 @@ def build_workbook(test: dict) -> Workbook:
             "PV of profit",
             "PV of premium",
             "Cumulative PV of profit",
+            "Last non-zero sign of profit",
+            "Sign change",
         ],
     )
     for t in range(1, term + 1):
@@ -191,14 +201,12 @@ def build_workbook(test: dict) -> Workbook:
             LINK,
             PROB,
         )
-        _cell(
-            flows,
-            f"C{row}",
-            f"=IF(A{row}={ref['term']},0,IF(A{row}=1,{ref['lapse_first_year']},"
-            f"{ref['lapse_later_years']}))",
-            LINK,
-            RATE,
+        lapse = (
+            "=0"
+            if t == term
+            else f"=IF(A{row}=1,{ref['lapse_first_year']},{ref['lapse_later_years']})"
         )
+        _cell(flows, f"C{row}", lapse, PLAIN if t == term else LINK, RATE)
         in_force = "=1" if t == 1 else f"=D{row - 1}*(1-B{row - 1})*(1-C{row - 1})"
         _cell(flows, f"D{row}", in_force, PLAIN, PROB)
         _cell(flows, f"E{row}", f"={ref['premium']}", LINK, MONEY)
@@ -228,23 +236,34 @@ def build_workbook(test: dict) -> Workbook:
         )
         previous = "" if t == 1 else f"+P{row - 1}"
         _cell(flows, f"P{row}", f"=N{row}{previous}", PLAIN, MONEY)
+        sign = f"=SIGN(L{row})" if t == 1 else f"=IF(L{row}=0,Q{row - 1},SIGN(L{row}))"
+        _cell(flows, f"Q{row}", sign, PLAIN, "0")
+        change = "=0" if t == 1 else f"=IF(AND(Q{row - 1}<>0,Q{row}<>Q{row - 1}),1,0)"
+        _cell(flows, f"R{row}", change, PLAIN, "0")
 
     _cell(flows, "A1", "Profit test results", TITLE)
     summary = [
         ("Net present value at the hurdle rate (USD)", f"=SUM(N{first}:N{last})", MONEY),
         ("Present value of premiums (USD)", f"=SUM(O{first}:O{last})", MONEY),
         ("Profit margin", "=B2/B3", RATE),
-        ("Internal rate of return", f"=IRR(L{first}:L{last})", RATE),
+        (
+            # Only an investment has a return: one sign change, from loss to profit.
+            "Internal rate of return",
+            f'=IF(AND(SUM(R{first}:R{last})=1,Q{last}>0),IFERROR(IRR(L{first}:L{last}),"n/a")'
+            ',"n/a")',
+            RATE,
+        ),
         (
             "Discounted payback year",
-            f'=IFERROR(INDEX(A{first}:A{last},MATCH(TRUE,INDEX(P{first}:P{last}>=0,0),0)),"none")',
+            f'=IF(B2<0,"none",IFERROR(INDEX(A{first}:A{last},'
+            f'MATCH(TRUE,INDEX(P{first}:P{last}>=0,0),0)),"none"))',
             "0",
         ),
     ]
     for row, (label, formula, number_format) in enumerate(summary, start=2):
         _cell(flows, f"A{row}", label, BOLD)
         _cell(flows, f"B{row}", formula, PLAIN, number_format)
-    _widths(flows, [44, 16] + [14] * 14)
+    _widths(flows, [44, 16] + [14] * 16)
     flows.freeze_panes = f"B{first}"
 
     _header(checks, 1, ["Check", "Value", "Expected", "Passes"])
@@ -260,6 +279,12 @@ def build_workbook(test: dict) -> Workbook:
             MONEY,
         ),
     ]
+    for label, formula, key, tolerance, number_format in (
+        ("Internal rate of return", "=ProfitTest!B5", "irr", 1e-6, RATE),
+        ("Discounted payback year", "=ProfitTest!B6", "payback_year", 0, "0"),
+    ):
+        if test[key] is not None:
+            rows.append((label, formula, test[key], tolerance, number_format))
     for row, (label, formula, expected, tolerance, number_format) in enumerate(rows, start=2):
         _cell(checks, f"A{row}", label)
         _cell(checks, f"B{row}", formula, LINK, number_format)
@@ -267,7 +292,7 @@ def build_workbook(test: dict) -> Workbook:
         _cell(checks, f"D{row}", f"=ABS(B{row}-C{row})<={tolerance}")
     _cell(
         checks,
-        "A7",
+        f"A{len(rows) + 3}",
         "Expected values are the Python results at the delivered inputs; "
         "the checks fail by design once an input is changed.",
     )

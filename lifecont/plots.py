@@ -31,9 +31,8 @@ def life_expectancy(study: dict, path: Path) -> None:
         years = [int(y) for y in section["e65_observed"]]
         axis.plot(years, list(section["e65_observed"].values()), color="black", label="Observed")
         test = section["backtest"]
-        test_years = np.arange(test["test_years"][0], test["test_years"][1] + 1)
         axis.plot(
-            test_years,
+            test["test_years"],
             test["e65_lee_carter"],
             color=ORANGE,
             label=f"Lee-Carter fitted to {test['fit_years'][1]}",

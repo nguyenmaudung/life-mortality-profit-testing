@@ -73,7 +73,7 @@ def mortality_tab(study: dict, sex: str) -> None:
     right.metric("e65, cohort 2024 (2009-2019 trend)", f"{section['e65_cohort_recent_trend']:.2f}")
 
     test = section["backtest"]
-    test_years = np.arange(test["test_years"][0], test["test_years"][1] + 1)
+    test_years = test["test_years"]
     observed = section["e65_observed"]
     pandemic = section["pandemic"]
     st.plotly_chart(
@@ -94,22 +94,35 @@ def mortality_tab(study: dict, sex: str) -> None:
         ),
         theme=None,
     )
+    excluded = study["settings"]["excluded_years"]
+    if excluded:
+        st.caption(
+            f"{', '.join(map(str, excluded))} is not plotted or fitted: the source archive "
+            "repeats an earlier year's table."
+        )
+    flat_error = test["no_improvement"]["rmse_log_m"]
+    model_error = test["lee_carter"]["rmse_log_m"]
+    better = "flat table" if flat_error < model_error else "Lee-Carter forecast"
     st.warning(
-        f"**The flat table had lower error in {test['test_years'][0]}–{test['test_years'][1]}.** "
-        f"Root mean square error in log mortality was {test['no_improvement']['rmse_log_m']:.4f} "
-        f"with the {test['fit_years'][1]} table and {test['lee_carter']['rmse_log_m']:.4f} "
-        "with Lee-Carter. US mortality improvement slowed during the test period."
+        f"**The {better} had lower error in {test_years[0]}–{test_years[-1]}.** "
+        f"Root mean square error in log mortality was {flat_error:.4f} with the "
+        f"{test['fit_years'][1]} table held flat and {model_error:.4f} with Lee-Carter. "
+        "US mortality improvement slowed during the test period."
     )
     st.plotly_chart(
         line_chart(
-            {"b(x)": (FITTED_AGES, section["bx"])},
+            {
+                "Fitted b(x)": (FITTED_AGES, section["bx"]),
+                "Used in projections": (FITTED_AGES, section["projection"]["bx"]),
+            },
             "Mortality sensitivity by age",
             "Age (years)",
             "Log mortality change per index unit",
-            "Age %{x} · b(x) = %{y:.4f}",
+            "%{fullData.name} · age %{x} · %{y:.4f}",
         ),
         theme=None,
     )
+    st.caption("Projections set negative b(x) to zero so past rises are not extended.")
 
 
 def pricing_tab(study: dict, sex: str, interest: float) -> None:
@@ -210,6 +223,12 @@ def profit_tab(study: dict) -> None:
     priced_q = basis_for(study, "male", "1997-2019 trend").q_from_age(40)
     experience = np.minimum(priced_q * mortality / 100, 1.0)
     result = profit.profit_test(experience, float(premium), assumptions, reserve_q=priced_q)
+    shortfall = profit.expenses(assumptions, float(premium))[0] - premium
+    if shortfall > 0:
+        st.caption(
+            f"First-year expenses exceed the first premium by ${shortfall:,.0f}. The model "
+            "finances that at the earned rate, not the hurdle rate, which flatters NPV."
+        )
 
     one, two, three, four = st.columns(4)
     one.metric("NPV (USD)", f"{result['npv']:,.0f}")
@@ -281,11 +300,21 @@ def longevity_tab(study: dict, sex: str) -> None:
         hide_index=True,
     )
     hedge = section["natural_hedge"]
+    pool = hedge["finite_pool_reduction"]
     st.info(
-        f"Whole life insurance issued at {hedge['insurance_age']} with a sum assured of "
-        f"{hedge['units']:.1f} per 1 of annual annuity removes "
-        f"{100 * hedge['variance_reduction']:.0f}% of the variance (correlation "
-        f"{hedge['correlation']:.2f}). A one-factor model overstates how well this works."
+        f"Whole life insurance bought at {hedge['insurance_age']} with level annual premiums, "
+        f"with a sum assured of {hedge['units']:.1f} per 1 of annual annuity, removes "
+        f"{100 * hedge['variance_reduction']:.0f}% of the systematic variance (correlation "
+        f"{hedge['correlation']:.2f}). With random deaths on both books counted, the reduction "
+        f"is {100 * pool['10000']:.0f}% with 10,000 lives each, {100 * pool['1000']:.0f}% with "
+        f"1,000 and {100 * pool['100']:.0f}% with 100; a negative figure means added risk. A "
+        "one-factor model overstates how well this works."
+    )
+    st.caption(
+        "Simulated: yearly noise and the uncertainty in the drift and volatility of k(t). Not "
+        "simulated: b(x), the base table, model form and regime change. "
+        f"{100 * section['share_below_static']:.2f}% of paths fall below the value with no "
+        "improvement."
     )
 
 
@@ -299,6 +328,14 @@ def data_tab(audit: dict) -> None:
     st.subheader(f"{audit['tables_checked']} annual tables checked")
     for check in audit["checks"]:
         st.write(f"- {check}")
+    for pair in audit["repeated_tables"]:
+        first, second = pair["years"]
+        gap = pair["max_abs_difference"]
+        rest = f", largest difference elsewhere {gap:.5f}" if gap else ""
+        st.warning(
+            f"{pair['sex'].title()} {first} and {second}: m(x) identical at "
+            f"{pair['ages_identical']} of 100 ages{rest}. {second} is left out."
+        )
     st.markdown(
         "**Limitations**\n\nPopulation mortality may differ from insured experience. The "
         "one-factor model lost to a flat table in the backtest. Lapses and expenses are "

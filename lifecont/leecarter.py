@@ -19,15 +19,29 @@ class LeeCarter:
     def fitted_log_m(self) -> np.ndarray:
         return self.ax[:, None] + np.outer(self.bx, self.kt)
 
+    @property
+    def span(self) -> int:
+        """Calendar years from the first observation to the last."""
+        return int(self.years[-1] - self.years[0])
+
+    @property
+    def degrees_of_freedom(self) -> int:
+        """Increments of k(t) observed, less one for the fitted drift."""
+        return len(self.years) - 2
+
 
 def fit(m: np.ndarray, ages: np.ndarray, years: np.ndarray) -> LeeCarter:
     """Least-squares fit by singular value decomposition, with sum b = 1 and sum k = 0.
 
-    Without death counts and exposures there is no second-stage refit of k(t), so the fit
-    matches log rates rather than the number of deaths.
+    Years may have gaps: an increment over n years has mean n * drift and variance
+    n * sigma^2. Without death counts and exposures there is no second-stage refit of k(t),
+    so the fit matches log rates rather than the number of deaths.
     """
     if m.shape != (len(ages), len(years)) or len(years) < 3:
         raise ValueError("m must have shape (ages, years) with at least three years")
+    gaps = np.diff(years)
+    if np.any(gaps <= 0):
+        raise ValueError("years must increase")
     if np.any(m <= 0):
         raise ValueError("death rates must be positive")
     log_m = np.log(m)
@@ -36,8 +50,8 @@ def fit(m: np.ndarray, ages: np.ndarray, years: np.ndarray) -> LeeCarter:
     bx, kt = u[:, 0], s[0] * vt[0]
     scale = bx.sum()
     bx, kt = bx / scale, kt * scale
-    drift = float((kt[-1] - kt[0]) / (len(kt) - 1))
-    innovations = np.diff(kt) - drift
+    drift = float((kt[-1] - kt[0]) / (years[-1] - years[0]))
+    innovations = (np.diff(kt) - drift * gaps) / np.sqrt(gaps)
     sigma = float(np.sqrt(innovations @ innovations / (len(innovations) - 1)))
     explained = float(s[0] ** 2 / np.sum(s**2))
     return LeeCarter(ages, years, ax, bx, kt, drift, sigma, explained)
@@ -60,15 +74,21 @@ def simulate_index_change(
     horizon: int,
     n_paths: int,
     rng: np.random.Generator,
-    drift_uncertainty: bool = True,
+    parameter_uncertainty: bool = True,
 ) -> np.ndarray:
     """Paths of k(T+h) - k(T), shape (n_paths, horizon).
 
-    With drift_uncertainty each path draws its own drift from the sampling distribution of
-    the estimate, N(drift, sigma^2 / (number of years - 1)).
+    With parameter_uncertainty each path first draws its own volatility and drift from their
+    posterior under the usual non-informative prior: sigma^2 = df * s^2 / chi^2(df), then the
+    drift from N(estimate, sigma^2 / span). The drift error is therefore Student-t with df
+    degrees of freedom, wider than a normal plug-in. b(x), a(x), the base table and the form
+    of the model are not sampled.
     """
+    sigma = np.full(n_paths, model.sigma)
     drift = np.full(n_paths, model.drift)
-    if drift_uncertainty:
-        drift = drift + rng.standard_normal(n_paths) * model.sigma / np.sqrt(len(model.years) - 1)
-    noise = rng.standard_normal((n_paths, horizon)) * model.sigma
+    if parameter_uncertainty:
+        df = model.degrees_of_freedom
+        sigma = model.sigma * np.sqrt(df / rng.chisquare(df, n_paths))
+        drift = drift + rng.standard_normal(n_paths) * sigma / np.sqrt(model.span)
+    noise = rng.standard_normal((n_paths, horizon)) * sigma[:, None]
     return np.outer(drift, np.arange(1, horizon + 1)) + np.cumsum(noise, axis=1)

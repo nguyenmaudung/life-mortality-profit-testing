@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from lifecont import actuarial, longevity, profit, tables
+from lifecont import actuarial, leecarter, longevity, profit, tables
 
 RATE = 0.045
 
@@ -106,6 +106,9 @@ def test_irr_of_a_known_cash_flow():
     # -100 at the end of year 1 and +121 at the end of year 3: (1 + r)^2 = 1.21.
     assert profit.irr(np.array([-100.0, 0.0, 121.0])) == pytest.approx(0.1)
     assert profit.irr(np.array([-100.0, 250.0, -10.0])) is None
+    # Money received first and repaid later is borrowing: 21% is a cost, not a return.
+    assert profit.irr(np.array([100.0, -121.0])) is None
+    assert profit.irr(np.zeros(3)) is None
 
 
 def test_annuity_moments_match_the_single_life_functions():
@@ -132,3 +135,48 @@ def test_a_liability_is_hedged_exactly_by_itself():
     hedge = longevity.minimum_variance_hedge(liability, -2 * liability)
     assert hedge["units"] == pytest.approx(0.5)
     assert hedge["variance_reduction"] == pytest.approx(1.0)
+
+
+def test_annual_premium_policy_moments_match_the_single_life_functions():
+    q = gompertz_q(45)
+    paths = np.column_stack([q, q])
+    mean, variance = longevity.whole_life_loss_moments(paths, RATE)
+    assert mean == pytest.approx([actuarial.insurance(q, RATE)] * 2)
+    assert variance == pytest.approx(
+        [actuarial.insurance(q, RATE, power=2) - actuarial.insurance(q, RATE) ** 2] * 2
+    )
+    # At the net premium the expected loss is nil and the variance is the textbook one.
+    premium = actuarial.net_premium(q, RATE)
+    mean, variance = longevity.whole_life_loss_moments(paths, RATE, premium)
+    assert mean == pytest.approx([0.0, 0.0], abs=1e-12)
+    assert variance == pytest.approx([actuarial.loss_variance(q, RATE)] * 2)
+
+
+def test_random_deaths_dilute_a_hedge_until_both_books_are_large():
+    annuity = np.array([12.0, 12.4, 12.8, 13.2])
+    policy = np.array([0.30, 0.26, 0.25, 0.20])
+    hedge = longevity.minimum_variance_hedge(annuity, policy)
+    within = np.full(4, 20.0), np.full(4, 0.03)
+    reduction = {
+        lives: longevity.finite_pool_reduction(
+            annuity, within[0], policy, within[1], hedge["units"], lives
+        )
+        for lives in (10, 10_000, 10**12)
+    }
+    assert reduction[10] < 0 < reduction[10_000] < reduction[10**12]
+    assert reduction[10**12] == pytest.approx(hedge["variance_reduction"])
+
+
+@pytest.mark.parametrize("uncertain, quantile", [(True, 4.032), (False, 2.576)])
+def test_drift_error_is_student_t_not_normal(uncertain, quantile):
+    # Seven years of data give 5 degrees of freedom: t(5) at 99.5% is 4.032, normal 2.576.
+    years = np.arange(2000, 2007)
+    flat = np.zeros(1)
+    model = leecarter.LeeCarter(flat, years, flat, flat, np.zeros(7), 0.0, 1.0, 1.0)
+    assert (model.degrees_of_freedom, model.span) == (5, 6)
+    change = leecarter.simulate_index_change(
+        model, 1, 200_000, np.random.default_rng(1), parameter_uncertainty=uncertain
+    )[:, 0]
+    standardised = change / np.sqrt(1 + (1 / model.span if uncertain else 0))
+    assert np.quantile(standardised, 0.995) == pytest.approx(quantile, abs=0.15)
+    assert np.quantile(standardised, 0.005) == pytest.approx(-quantile, abs=0.15)

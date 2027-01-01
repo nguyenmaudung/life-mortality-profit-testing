@@ -3,7 +3,13 @@
 import numpy as np
 
 from lifecont.leecarter import LeeCarter, simulate_index_change
-from lifecont.tables import OMEGA, kannisto_extend, q_from_log_m, survival
+from lifecont.tables import (
+    OMEGA,
+    kannisto_extend,
+    q_from_log_m,
+    survival,
+    taper_sensitivity,
+)
 
 
 def cohort_q_paths(
@@ -12,17 +18,16 @@ def cohort_q_paths(
     index_change: np.ndarray,
     age: int,
 ) -> np.ndarray:
-    """q along one cohort's diagonal for every simulated index path, shape (ages, paths)."""
+    """q along one cohort's diagonal for every simulated index path, shape (ages, paths).
+
+    Ages past the fitted range use the same base table and b(x) taper as Basis.log_m.
+    """
     length = OMEGA - age + 1
-    n_paths = index_change.shape[0]
-    first = int(model.ages[0])
-    q = np.ones((length, n_paths))
-    for k in range(length - 1):
-        log_m = jump_off_log_m[:, None] + np.outer(model.bx, index_change[:, k])
-        attained = age + k
-        if attained > model.ages[-1]:
-            log_m = kannisto_extend(log_m, model.ages)
-        q[k] = q_from_log_m(log_m[attained - first])
+    rows = np.arange(length - 1) + age - int(model.ages[0])
+    base = kannisto_extend(jump_off_log_m, model.ages)[rows]
+    bx = taper_sensitivity(model.bx, model.ages)[rows]
+    q = np.ones((length, index_change.shape[0]))
+    q[:-1] = q_from_log_m(base[:, None] + bx[:, None] * index_change[:, : length - 1].T)
     return q
 
 
@@ -38,10 +43,26 @@ def annuity_moments(q_paths: np.ndarray, i: float) -> tuple[np.ndarray, np.ndarr
     return (certain * deaths).sum(axis=0), (certain**2 * deaths).sum(axis=0)
 
 
-def insurance_value_paths(q_paths: np.ndarray, i: float) -> np.ndarray:
-    v = 1 / (1 + i)
+def insurance_value_paths(q_paths: np.ndarray, i: float, power: int = 1) -> np.ndarray:
+    """Per path, the value of 1 paid at the end of the year of death; power=2 is E[v^2(K+1)]."""
+    v = (1 / (1 + i)) ** power
     discount = v ** np.arange(1, len(q_paths) + 1)[:, None]
     return (discount * survival(q_paths) * q_paths).sum(axis=0)
+
+
+def whole_life_loss_moments(
+    q_paths: np.ndarray, i: float, premium: float = 0.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per path, E[L] and Var[L] for whole life of 1 with a level annual premium.
+
+    L = v^(K+1) - P a(K+1) = (1 + P/d) v^(K+1) - P/d with d = i / (1 + i), so a premium
+    payer who lives longer both delays the claim and pays more premiums. premium=0 is the
+    paid-up (single premium) policy.
+    """
+    ratio = premium / (i / (1 + i))
+    first = insurance_value_paths(q_paths, i)
+    second = insurance_value_paths(q_paths, i, power=2)
+    return (1 + ratio) * first - ratio, (1 + ratio) ** 2 * (second - first**2)
 
 
 def pooled_sd(expected: np.ndarray, second: np.ndarray, lives: int) -> float:
@@ -65,6 +86,26 @@ def minimum_variance_hedge(liability: np.ndarray, hedge: np.ndarray) -> dict:
         "correlation": float(np.corrcoef(liability, hedge)[0, 1]),
         "variance_reduction": float(1 - np.var(combined) / np.var(liability)),
     }
+
+
+def finite_pool_reduction(
+    annuity_mean: np.ndarray,
+    annuity_variance: np.ndarray,
+    policy_mean: np.ndarray,
+    policy_variance: np.ndarray,
+    units: float,
+    lives: int,
+) -> float:
+    """Variance reduction per annuitant with `lives` annuitants and `lives` policyholders.
+
+    Each argument is per path. Random deaths on both books are added to the shared trend, so
+    the result can be negative: the hedge then adds more risk than it removes.
+    """
+    unhedged = np.var(annuity_mean) + np.mean(annuity_variance) / lives
+    hedged = np.var(annuity_mean + units * policy_mean) + (
+        np.mean(annuity_variance) + units**2 * np.mean(policy_variance)
+    ) / lives
+    return float(1 - hedged / unhedged)
 
 
 def simulate(model: LeeCarter, n_paths: int, seed: int) -> np.ndarray:

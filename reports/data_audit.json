@@ -16,8 +16,35 @@
   "single ages 0-99 all present",
   "0 < q(x) < 1 and m(x) > 0",
   "l(x) does not increase with age",
-  "l(x+1) matches l(x)(1-q(x)) within 2 lives of 100,000"
+  "l(x+1) matches l(x)(1-q(x)) within 2 lives of 100,000",
+  "q(x) matches m(x)/(1 + m(x)/2) from age 1 within 0.00002",
+  "no age listed twice in a table",
+  "no year repeats another year's table (a repeat is left out of every fit)"
  ],
+ "repeated_tables": [
+  {
+   "sex": "male",
+   "years": [
+    2016,
+    2017
+   ],
+   "ages_identical": 100,
+   "max_abs_difference": 0.0
+  },
+  {
+   "sex": "female",
+   "years": [
+    2016,
+    2017
+   ],
+   "ages_identical": 60,
+   "max_abs_difference": 0.00016
+  }
+ ],
+ "excluded_years": [
+  2017
+ ],
+ "smallest_other_median_change": 0.005809171152,
  "reference_ids": {
   "male": {
    "1997": "1737.01",

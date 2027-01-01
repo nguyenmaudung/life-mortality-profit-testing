@@ -1,9 +1,14 @@
 """Lee-Carter, old-age extension and data checks on data with known answers."""
 
+import csv
+import io
+import zipfile
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from lifecont import data, leecarter, tables
+from lifecont import data, leecarter, longevity, pipeline, tables
 from lifecont.basis import Basis
 
 
@@ -43,6 +48,20 @@ def test_without_noise_the_simulation_is_the_central_forecast():
     model = leecarter.fit(m, ages, years)
     changes = leecarter.simulate_index_change(model, 5, 3, np.random.default_rng(1))
     assert changes == pytest.approx(np.tile(model.drift * np.arange(1, 6), (3, 1)), abs=1e-6)
+
+
+def test_a_gap_in_the_years_counts_as_a_longer_step():
+    years = np.array([2000, 2001, 2003])
+    bx = np.array([0.5, 0.3, 0.2])
+    kt = np.array([1.0, 0.0, -3.0])
+    kt = kt - kt.mean()
+    model = leecarter.fit(np.exp(-3 + np.outer(bx, kt)), np.arange(3), years)
+    # Steps of -1 over one year and -3 over two: drift -4 / 3, variance (1/9 + 1/18) / 1.
+    assert model.drift == pytest.approx(-4 / 3)
+    assert model.sigma == pytest.approx(np.sqrt(1 / 6))
+    assert (model.span, model.degrees_of_freedom) == (3, 1)
+    with pytest.raises(ValueError, match="increase"):
+        leecarter.fit(np.exp(-3 + np.outer(bx, kt)), np.arange(3), years[::-1])
 
 
 def test_kannisto_extension_is_exact_for_a_logistic_hazard():
@@ -105,8 +124,17 @@ def test_data_checks_accept_a_consistent_table():
         lambda rows: rows[:50] + [rows[50] | {"l(x)": "99999"}] + rows[51:],
         lambda rows: rows[:50] + [rows[50] | {"m(x)": "0"}] + rows[51:],
         lambda rows: rows[:50] + [rows[50] | {"q(x)": "0.5"}] + rows[51:],
+        lambda rows: [row | {"m(x)": str(1000 * float(row["m(x)"]))} for row in rows],
+        lambda rows: rows + [rows[50]],
     ],
-    ids=["missing age", "survivors increase", "zero rate", "q inconsistent with l"],
+    ids=[
+        "missing age",
+        "survivors increase",
+        "zero rate",
+        "q inconsistent with l",
+        "m per thousand",
+        "age listed twice",
+    ],
 )
 def test_data_checks_reject_a_broken_table(corrupt):
     with pytest.raises(data.DataError):
@@ -116,3 +144,109 @@ def test_data_checks_reject_a_broken_table(corrupt):
 def test_missing_download_says_how_to_get_it(tmp_path):
     with pytest.raises(data.DataError, match="download_data"):
         data.load(tmp_path / "USA.zip")
+
+
+def synthetic_m(year: int, level: float = 1.0) -> np.ndarray:
+    ages = np.arange(100)
+    return level * (0.002 + 0.00004 * ages**2) * (1 - 0.012 * (year - 1997))
+
+
+def test_repeated_tables_are_found_exact_or_rounded():
+    years = np.arange(2000, 2004)
+    m = np.round(np.column_stack([synthetic_m(year) for year in years]), 5)
+    assert data.repeated_tables(m, years) == []
+    m[:, 2] = m[:, 1]
+    assert data.repeated_tables(m, years) == [
+        {"years": [2001, 2002], "ages_identical": 100, "max_abs_difference": 0.0}
+    ]
+    m[::3, 2] += 0.00001
+    (pair,) = data.repeated_tables(m, years)
+    assert pair["years"] == [2001, 2002]
+    assert pair["ages_identical"] == 66
+    assert pair["max_abs_difference"] == pytest.approx(0.00001)
+
+
+def write_archive(path, copies: dict[int, int]) -> None:
+    """A synthetic USA.zip; copies maps a year to the year whose table it repeats."""
+    columns = ["Region", "Residence", "Ethnicity", "SocDem", "Ref-ID", "Year1", "Year2"]
+    columns += ["TypeLT", "Sex", "Age", "AgeInt", "m(x)", "q(x)", "l(x)"]
+    text = io.StringIO()
+    writer = csv.DictWriter(text, fieldnames=columns)
+    writer.writeheader()
+    for sex, level in (("1", 1.0), ("2", 0.8)):
+        for year in data.YEARS:
+            survivors = 100_000.0
+            source = synthetic_m(copies.get(int(year), int(year)), level)
+            for age, m in enumerate(np.round(source, 5)):
+                q = round(float(m / (1 + 0.5 * m)), 5)
+                writer.writerow(
+                    data.NATIONAL
+                    | {"Ref-ID": f"{year}", "Year1": year, "Year2": year, "TypeLT": "1"}
+                    | {"Sex": sex, "Age": age, "AgeInt": "1", "m(x)": m, "q(x)": q}
+                    | {"l(x)": round(survivors)}
+                )
+                survivors *= 1 - q
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("USA.csv", text.getvalue())
+
+
+def test_a_copied_year_is_left_out_of_every_fit(tmp_path):
+    write_archive(tmp_path / "USA.zip", {2017: 2016})
+    md = data.load(tmp_path / "USA.zip")
+    assert md.excluded_years == (2017,)
+    assert md.audit["excluded_years"] == [2017]
+    assert [pair["sex"] for pair in md.audit["repeated_tables"]] == ["male", "female"]
+    assert md.audit["smallest_other_median_change"] > data.SAME_TABLE_TOLERANCE
+    assert pipeline.observation_years(md, 2015, 2019).tolist() == [2015, 2016, 2018, 2019]
+    assert 2017 not in pipeline.fit_years(md, "male", *pipeline.FIT_YEARS).years
+    with pytest.raises(data.DataError, match="repeated"):
+        pipeline.study(replace(md, excluded_years=(2019,)))
+
+
+def worsening_surface() -> tuple[np.ndarray, np.ndarray]:
+    """An exact Lee-Carter surface whose rates rise with time at young and very old ages."""
+    ages, years, ax, *_ = synthetic_surface()
+    bx = np.where((ages < 40) | (ages >= 95), -0.5, 2.0)
+    bx = bx / bx.sum()
+    kt = -0.8 * (years - years.mean())
+    return ages, np.exp(ax[:, None] + np.outer(bx, kt))
+
+
+def test_no_projected_rate_rises_with_time_at_any_age():
+    ages, m = worsening_surface()
+    model = leecarter.fit(m, ages, np.arange(2000, 2015))
+    floored = Basis.from_model(model, np.log(m[:, -1]), 2014)
+    raw = Basis.from_model(model, np.log(m[:, -1]), 2014, floor_bx=False)
+    assert model.drift < 0
+    assert floored.surface().shape[0] == tables.OMEGA - 20 + 1
+    assert np.all(np.diff(floored.surface(), axis=1) <= 1e-15)
+    assert np.any(np.diff(raw.surface(), axis=1) > 0)
+
+
+def test_simulated_paths_follow_the_central_basis_when_there_is_no_noise():
+    ages, m = worsening_surface()
+    model = leecarter.fit(m, ages, np.arange(2000, 2015))
+    basis = Basis.from_model(model, np.log(m[:, -1]), 2014)
+    floored = replace(model, bx=basis.bx)
+    horizon = tables.OMEGA - 20 + 1
+    changes = np.tile(model.drift * np.arange(1, horizon + 1), (2, 1))
+    for age in (45, 65, 99):
+        paths = longevity.cohort_q_paths(floored, basis.jump_off_log_m, changes, age)
+        assert paths[:, 0] == pytest.approx(basis.q_from_age(age), rel=1e-12)
+        assert paths[:, 1] == pytest.approx(paths[:, 0])
+
+
+def test_the_backtest_tests_the_floored_projection_used_for_pricing():
+    years = data.YEARS
+    ages = np.arange(100)
+    ax = -9 + 0.09 * (ages - 20)
+    bx = np.where(ages < 40, -0.5, 2.0) / np.where(ages < 40, -0.5, 2.0)[20:].sum()
+    m = np.exp(ax[:, None] + np.outer(bx, -0.8 * (years - years.mean())))
+    md = data.MortalityData(ages, years, {"male": m}, {}, excluded_years=(2017,))
+    result = pipeline.backtest(md, "male")
+    assert result["test_years"] == [2010, 2011, 2012, 2013, 2014, 2015, 2016, 2018, 2019]
+    # The data follow Lee-Carter exactly, so only the floor at ages 20-39 can miss them.
+    assert result["lee_carter_unfloored"]["rmse_log_m"] == pytest.approx(0.0, abs=1e-9)
+    missed = np.outer(bx[20:40], -0.8 * (np.array(result["test_years"]) - 2009))
+    expected = np.sqrt(np.sum(missed**2) / (80 * len(result["test_years"])))
+    assert result["lee_carter"]["rmse_log_m"] == pytest.approx(expected)

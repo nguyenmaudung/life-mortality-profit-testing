@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +11,13 @@ import pytest
 from PIL import Image
 from streamlit.testing.v1 import AppTest
 
-from lifecont import actuarial, excel, profit, report
+from lifecont import excel, leecarter, pipeline, profit, report, tables
 from lifecont.basis import Basis
 from lifecont.pipeline import ROOT
 
 STUDY = json.loads((ROOT / "reports" / "study.json").read_text(encoding="utf-8"))
+AUDIT = json.loads((ROOT / "reports" / "data_audit.json").read_text(encoding="utf-8"))
+SEXES = ("male", "female")
 
 
 def stored_basis(sex: str = "male") -> Basis:
@@ -29,36 +32,134 @@ def stored_basis(sex: str = "male") -> Basis:
     )
 
 
-def test_stored_profit_test_can_be_reproduced_from_the_stored_basis():
-    stored = STUDY["profit_test"]
-    assumptions = profit.Assumptions(**stored["assumptions"])
-    q = stored_basis().q_from_age(40)
-    assert q[: assumptions.term] == pytest.approx(stored["q"], rel=1e-7)
-    result = profit.profit_test(q, stored["gross_premium"], assumptions)
-    assert result["npv"] == pytest.approx(stored["npv"], abs=0.01)
-    assert result["margin"] == pytest.approx(assumptions.target_margin, abs=1e-6)
+def stored_model(sex: str) -> leecarter.LeeCarter:
+    section = STUDY["mortality"][sex]
+    first, last = STUDY["settings"]["fit_years"]
+    left_out = STUDY["settings"]["excluded_years"]
+    years = np.array([y for y in range(first, last + 1) if y not in left_out])
+    return leecarter.LeeCarter(
+        np.arange(20, 100),
+        years,
+        np.array(section["ax"]),
+        np.array(section["bx"]),
+        np.array(section["kt"]),
+        section["drift"],
+        section["sigma"],
+        section["explained_variance"],
+    )
 
 
-def test_stored_pricing_table_can_be_reproduced():
-    for row in STUDY["pricing"]:
-        q = stored_basis(row["sex"]).q_from_age(row["age"])
-        interest = STUDY["settings"]["interest"]
-        assert 1000 * actuarial.net_premium(q, interest, 20) == pytest.approx(
-            row["term20_premium_per_1000"], rel=1e-7
+def assert_matches(actual, stored, where: str = "") -> None:
+    """Compare a recomputed result with the committed one, number by number."""
+    if isinstance(stored, dict):
+        assert set(actual) == set(stored), where
+        for key, value in stored.items():
+            assert_matches(actual[key], value, f"{where}.{key}")
+    elif isinstance(stored, list):
+        assert len(actual) == len(stored), where
+        for index, value in enumerate(stored):
+            assert_matches(actual[index], value, f"{where}[{index}]")
+    elif isinstance(stored, float):
+        assert actual == pytest.approx(stored, rel=1e-6, abs=1e-6), where
+    else:
+        assert actual == stored, where
+
+
+def test_profit_test_and_all_sensitivities_are_re_derived_from_the_stored_basis():
+    basis = stored_basis()
+    recent = replace(basis, drift=STUDY["mortality"]["male"]["drift_recent"])
+    excluded = tuple(STUDY["settings"]["excluded_years"])
+    section = pipeline._rounded(pipeline.profit_section(basis, recent, excluded))
+    assert_matches(section, STUDY["profit_test"])
+    assert STUDY["profit_test"]["margin"] == pytest.approx(
+        profit.Assumptions().target_margin, abs=1e-6
+    )
+
+
+def test_pricing_table_and_cohort_figures_are_re_derived():
+    bases = {sex: stored_basis(sex) for sex in SEXES}
+    assert_matches(pipeline._rounded(pipeline.pricing_rows(bases)), STUDY["pricing"])
+    for sex in SEXES:
+        model, jump_off = stored_model(sex), bases[sex].jump_off_log_m
+        stored = STUDY["mortality"][sex]
+        assert stored["drift"] == pytest.approx((model.kt[-1] - model.kt[0]) / model.span)
+        for key, value in pipeline.cohort_figures(model, jump_off).items():
+            assert value == pytest.approx(stored[key], rel=1e-7), key
+        assert_matches(
+            pipeline._rounded(pipeline.flooring_impact(model, jump_off)), stored["flooring"]
         )
+
+
+def test_longevity_results_are_re_derived_with_the_stored_seed():
+    models = {sex: stored_model(sex) for sex in SEXES}
+    bases = {sex: stored_basis(sex) for sex in SEXES}
+    section = pipeline._rounded(pipeline.longevity_section(models, bases))
+    assert_matches(section, STUDY["longevity"])
+
+
+def test_the_published_basis_never_lets_a_rate_rise_with_time():
+    for sex in SEXES:
+        surface = stored_basis(sex).surface()
+        assert surface.shape[0] == tables.OMEGA - 20 + 1
+        assert np.all(np.diff(surface, axis=1) <= 1e-12), sex
+
+
+def test_the_repeated_year_is_absent_everywhere():
+    excluded = STUDY["settings"]["excluded_years"]
+    assert excluded == AUDIT["excluded_years"] == [2017]
+    assert STUDY["data_quality"]["repeated_tables"] == AUDIT["repeated_tables"]
+    for sex in SEXES:
+        section = STUDY["mortality"][sex]
+        assert len(section["kt"]) == len(stored_model(sex).years)
+        assert "2017" not in section["e65_observed"]
+        assert 2017 not in section["backtest"]["test_years"]
+        published = STUDY["data_quality"]["sensitivity"]["published"][sex]
+        for key, value in published.items():
+            source = section if key in section else STUDY["longevity"]["by_sex"][sex]
+            source = STUDY["profit_test"] if key == "gross_premium" else source
+            assert source[key] == pytest.approx(value), key
+
+
+def test_the_claims_written_in_words_still_hold():
+    """The templates state these in prose, so a change of sign must fail the build."""
+    for sex in SEXES:
+        section = STUDY["mortality"][sex]
+        backtest, flooring = section["backtest"], section["flooring"]
+        flat = backtest["no_improvement"]["rmse_log_m"]
+        assert flat < backtest["lee_carter"]["rmse_log_m"]
+        assert flat < backtest["lee_carter_unfloored"]["rmse_log_m"]
+        # The floor barely moves prices, and reaches the oldest ages, which then stay flat.
+        assert flooring["term20_premium_per_1000"] == pytest.approx(
+            flooring["term20_premium_per_1000_unfloored"], rel=0.01
+        )
+        assert section["ages_with_negative_bx"][-1] == 99
+    variants = STUDY["data_quality"]["sensitivity"]
+    assert variants["published"]["male"]["stress_995"] == pytest.approx(
+        variants["earlier_copy_excluded"]["male"]["stress_995"], abs=0.001
+    )
+    test = STUDY["profit_test"]
+    npv = {row["scenario"]: row["npv"] for row in test["sensitivities"]}
+    assert npv["Mortality +10%"] < 0 < test["npv"]
+    assert npv["Lapses x0.5"] < test["npv"] < npv["Lapses x1.5"]
+    assert test["profit_signature"][0] < 0 < test["first_year_cash"]
+    male = STUDY["longevity"]["by_sex"]["male"]
+    assert male["share_below_static"] < 0.01
+    assert male["natural_hedge"]["units"] < male["natural_hedge"]["paid_up_units"]
 
 
 def test_documents_have_no_unfilled_tokens_and_quote_the_reports(tmp_path: Path) -> None:
     values = report.context(STUDY)
-    audit = json.loads((ROOT / "reports/data_audit.json").read_text(encoding="utf-8"))
-    values["TABLES_CHECKED"] = str(audit["tables_checked"])
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    report.render(ROOT / "docs/templates/README.md.tmpl", tmp_path / "README.md", values)
-    assert readme == (tmp_path / "README.md").read_text(encoding="utf-8")
-    defense = (ROOT / "docs" / "INTERVIEW_DEFENSE.md").read_text(encoding="utf-8")
-    for text in (readme, defense):
+    values["TABLES_CHECKED"] = str(AUDIT["tables_checked"])
+    for template, document in (
+        ("README.md.tmpl", "README.md"),
+        ("INTERVIEW_DEFENSE.md.tmpl", "docs/INTERVIEW_DEFENSE.md"),
+    ):
+        text = (ROOT / document).read_text(encoding="utf-8")
+        report.render(ROOT / "docs/templates" / template, tmp_path / "out.md", values)
+        assert text == (tmp_path / "out.md").read_text(encoding="utf-8"), document
         assert not re.search(r"\{\{\w+\}\}", text)
-    for key in ("PREMIUM", "NPV", "M_E65_COHORT", "M_BT_LC", "F_BT_LC", "FLOOR"):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for key in ("PREMIUM", "NPV", "M_E65_COHORT", "M_BT_LC", "F_BT_LC", "FLOOR", "HEDGE_UNITS"):
         assert values[key] in readme
 
 
@@ -83,6 +184,25 @@ def test_workbook_is_formulas_driven_by_the_stored_inputs():
     assert all(str(book["Reserves"][f"I{row}"].value).startswith("=") for row in range(2, 22))
     assert all(str(book["ProfitTest"][f"K{row}"].value).startswith("=") for row in range(10, 30))
     assert book["ProfitTest"]["B2"].value.startswith("=SUM(")
+
+
+def test_workbook_only_offers_inputs_that_work():
+    book = openpyxl.load_workbook(ROOT / "reports" / "profit_test.xlsx")
+    inputs, flows = book["Inputs"], book["ProfitTest"]
+    blue = "000000FF"
+    labels = {inputs[f"A{row}"].value: inputs[f"B{row}"] for row in range(2, inputs.max_row + 1)}
+    assert labels["Issue age"].font.color is None
+    assert labels["Term (years)"].font.color is None
+    assert labels["Gross annual premium (USD)"].font.color.rgb == blue
+    # Issue age and term are labels only: no calculation may depend on editing them.
+    for sheet in (book["Reserves"], flows):
+        for row in sheet.iter_rows(min_col=3):
+            for cell in row:
+                assert "Inputs!$B$2" not in str(cell.value)
+                assert "Inputs!$B$4" not in str(cell.value)
+    # Payback and IRR follow profit.py: none at a loss, no rate unless loss precedes profit.
+    assert flows["B6"].value.startswith('=IF(B2<0,"none",')
+    assert flows["B5"].value.startswith("=IF(AND(SUM(R10:R29)=1,Q29>0),")
 
 
 def test_workbook_bytes_are_reproducible(tmp_path):

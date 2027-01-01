@@ -26,6 +26,16 @@ def kannisto_extend(log_m: np.ndarray, ages: np.ndarray, omega: int = OMEGA) -> 
     return np.concatenate([log_m, -np.logaddexp(0.0, -z)], axis=0)
 
 
+def taper_sensitivity(bx: np.ndarray, ages: np.ndarray, omega: int = OMEGA) -> np.ndarray:
+    """Continue b(x) past the last fitted age, falling linearly to zero at omega.
+
+    Rates beyond the last age then follow the base table and this b(x) rather than a curve
+    refitted every year, which could tilt upwards while younger ages improved.
+    """
+    beyond = np.arange(ages[-1] + 1, omega + 1)
+    return np.concatenate([bx, bx[-1] * (omega - beyond) / (omega - ages[-1])])
+
+
 def q_from_log_m(log_m: np.ndarray) -> np.ndarray:
     """Death probability under a constant force of mortality within each year of age."""
     return -np.expm1(-np.exp(log_m))

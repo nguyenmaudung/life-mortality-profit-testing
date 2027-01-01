@@ -32,7 +32,11 @@ def lapse_rates(a: Assumptions) -> np.ndarray:
 
 
 def expenses(a: Assumptions, premium: float) -> np.ndarray:
-    """Expenses at the start of each policy year."""
+    """Expenses at the start of each policy year.
+
+    The acquisition cost is paid with the first premium, at the start of year 1: there is no
+    separate time-0 row, so a first premium short of it is financed at the earned rate.
+    """
     e = a.renewal_expense * (1 + a.expense_inflation) ** np.arange(a.term)
     e = e + a.renewal_expense_of_premium * premium
     e[0] = a.initial_expense + a.initial_expense_of_premium * premium
@@ -40,9 +44,13 @@ def expenses(a: Assumptions, premium: float) -> np.ndarray:
 
 
 def irr(cash_flows: np.ndarray) -> float | None:
-    """Internal rate of return of end-of-year flows with one sign change, else None."""
+    """Internal rate of return of an investment: outflows first, then inflows, else None.
+
+    End-of-year flows that start positive are borrowing, whose rate is a cost rather than a
+    return, and more than one sign change can give several rates.
+    """
     signs = np.sign(cash_flows[cash_flows != 0])
-    if np.count_nonzero(np.diff(signs)) != 1:
+    if signs.size == 0 or signs[0] > 0 or np.count_nonzero(np.diff(signs)) != 1:
         return None
     years = np.arange(1, len(cash_flows) + 1)
 

@@ -15,6 +15,7 @@ AGES = np.arange(20, 100)
 FIT_YEARS = (1997, 2019)  # the pandemic years are compared with the model, not fitted
 BACKTEST_YEARS = (1997, 2009)
 RECENT_FROM = 2009  # a slower, last-decade trend, used as a sensitivity
+PANDEMIC_YEARS = (2020, 2021, 2022, 2023)
 JUMP_OFF_YEAR = 2023
 INTEREST = 0.045
 PRICING_AGES = (30, 40, 50, 60)
@@ -30,44 +31,62 @@ def column(md: data.MortalityData, sex: str, year: int) -> np.ndarray:
     return np.log(md.m[sex][AGES, int(year - md.years[0])])
 
 
+def observation_years(md: data.MortalityData, first: int, last: int) -> np.ndarray:
+    """Calendar years in [first, last] whose table is not a repeat of another year's."""
+    use = (md.years >= first) & (md.years <= last) & ~np.isin(md.years, md.excluded_years)
+    return md.years[use]
+
+
 def fit_years(md: data.MortalityData, sex: str, first: int, last: int) -> leecarter.LeeCarter:
-    use = (md.years >= first) & (md.years <= last)
-    return leecarter.fit(md.m[sex][np.ix_(AGES, np.flatnonzero(use))], AGES, md.years[use])
+    years = observation_years(md, first, last)
+    return leecarter.fit(md.m[sex][np.ix_(AGES, years - md.years[0])], AGES, years)
 
 
-def period_e(log_m: np.ndarray, age: int) -> float:
-    """Period life expectancy at `age` from one year's rates, extended to OMEGA."""
-    q = tables.q_from_log_m(tables.kannisto_extend(log_m, AGES))[age - AGES[0] :].copy()
+def period_e(log_m_to_omega: np.ndarray, age: int) -> float:
+    """Period life expectancy at `age` from one year's ln m at ages 20..OMEGA."""
+    q = tables.q_from_log_m(log_m_to_omega[age - AGES[0] :]).copy()
     q[-1] = 1.0
     return tables.life_expectancy(q)
 
 
+def observed_e(md: data.MortalityData, sex: str, year: int, age: int) -> float:
+    return period_e(tables.kannisto_extend(column(md, sex, year), AGES), age)
+
+
 def backtest(md: data.MortalityData, sex: str) -> dict:
-    """Fit to 2009, forecast 2010-2019 and compare with holding the 2009 table flat."""
+    """Fit to 2009, forecast 2010-2019 and compare with holding the 2009 table flat.
+
+    The forecast is the projection used for pricing (b(x) floored at zero, closed to OMEGA
+    the same way); the unfloored Lee-Carter forecast is reported beside it.
+    """
     first, last = BACKTEST_YEARS
     model = fit_years(md, sex, first, last)
     start = column(md, sex, last)
-    years = np.arange(last + 1, FIT_YEARS[1] + 1)
+    basis = Basis.from_model(model, start, last)
+    raw = Basis.from_model(model, start, last, floor_bx=False)
+    years = observation_years(md, last + 1, FIT_YEARS[1])
     observed = np.column_stack([column(md, sex, y) for y in years])
-    forecast = leecarter.central_log_m(model.bx, model.drift, start, len(years))
-    flat = np.repeat(start[:, None], len(years), axis=1)
-    e_observed = [period_e(observed[:, k], ANNUITY_AGE) for k in range(len(years))]
-    e_forecast = [period_e(forecast[:, k], ANNUITY_AGE) for k in range(len(years))]
-    e_flat = [period_e(flat[:, k], ANNUITY_AGE) for k in range(len(years))]
+    horizon, steps = FIT_YEARS[1] - last, years - last - 1
+    e_observed = [observed_e(md, sex, y, ANNUITY_AGE) for y in years]
 
-    def summary(predicted: np.ndarray, e_predicted: list[float]) -> dict:
-        error = predicted - observed
-        return {
+    def evaluate(projection: Basis, improvement: bool = True) -> tuple[dict, list[float]]:
+        predicted = projection.log_m(horizon, improvement)[:, steps]
+        e_predicted = [period_e(predicted[:, k], ANNUITY_AGE) for k in range(len(years))]
+        error = predicted[: len(AGES)] - observed
+        summary = {
             "rmse_log_m": float(np.sqrt(np.mean(error**2))),
             "mean_error_log_m": float(error.mean()),
             "mean_abs_error_e65": float(np.mean(np.abs(np.subtract(e_predicted, e_observed)))),
         }
+        return summary, e_predicted
 
+    lee_carter, e_forecast = evaluate(basis)
     return {
         "fit_years": [first, last],
-        "test_years": [int(years[0]), int(years[-1])],
-        "lee_carter": summary(forecast, e_forecast),
-        "no_improvement": summary(flat, e_flat),
+        "test_years": [int(y) for y in years],
+        "lee_carter": lee_carter,
+        "lee_carter_unfloored": evaluate(raw)[0],
+        "no_improvement": evaluate(basis, improvement=False)[0],
         "e65_observed": e_observed,
         "e65_lee_carter": e_forecast,
     }
@@ -78,13 +97,44 @@ def recent_drift(model: leecarter.LeeCarter) -> float:
     return float((model.kt[-1] - model.kt[start]) / (model.years[-1] - RECENT_FROM))
 
 
+def cohort_figures(model: leecarter.LeeCarter, jump_off_log_m: np.ndarray) -> dict:
+    """Cohort life expectancy at 65 on each version of the projection."""
+    basis = Basis.from_model(model, jump_off_log_m, JUMP_OFF_YEAR)
+    raw = Basis.from_model(model, jump_off_log_m, JUMP_OFF_YEAR, floor_bx=False)
+    recent = replace(basis, drift=recent_drift(model))
+    return {
+        "e65_cohort": tables.life_expectancy(basis.q_from_age(ANNUITY_AGE)),
+        "e65_cohort_unfloored": tables.life_expectancy(raw.q_from_age(ANNUITY_AGE)),
+        "e65_static": tables.life_expectancy(basis.q_from_age(ANNUITY_AGE, improvement=False)),
+        "drift_recent": recent.drift,
+        "e65_cohort_recent_trend": tables.life_expectancy(recent.q_from_age(ANNUITY_AGE)),
+    }
+
+
+def flooring_impact(model: leecarter.LeeCarter, jump_off_log_m: np.ndarray) -> dict:
+    """What flooring b(x) does to the youngest priced 20-year term premium."""
+    age = PRICING_AGES[0]
+    premiums = [
+        1000
+        * actuarial.net_premium(
+            Basis.from_model(model, jump_off_log_m, JUMP_OFF_YEAR, floor).q_from_age(age),
+            INTEREST,
+            20,
+        )
+        for floor in (True, False)
+    ]
+    return {
+        "age": age,
+        "term20_premium_per_1000": premiums[0],
+        "term20_premium_per_1000_unfloored": premiums[1],
+    }
+
+
 def mortality_section(md: data.MortalityData, sex: str, model: leecarter.LeeCarter) -> dict:
     basis = Basis.from_model(model, column(md, sex, JUMP_OFF_YEAR), JUMP_OFF_YEAR)
-    raw = Basis.from_model(model, basis.jump_off_log_m, JUMP_OFF_YEAR, floor_bx=False)
-    recent = replace(basis, drift=recent_drift(model))
-    pandemic_years = [2020, 2021, 2022, 2023]
-    from_2019 = leecarter.central_log_m(
-        model.bx, model.drift, column(md, sex, FIT_YEARS[1]), len(pandemic_years)
+    last_fit = FIT_YEARS[1]
+    from_2019 = Basis.from_model(model, column(md, sex, last_fit), last_fit).log_m(
+        len(PANDEMIC_YEARS)
     )
     return {
         "drift": model.drift,
@@ -100,19 +150,17 @@ def mortality_section(md: data.MortalityData, sex: str, model: leecarter.LeeCart
             "jump_off_log_m": basis.jump_off_log_m.tolist(),
         },
         "e65_observed": {
-            str(int(y)): period_e(column(md, sex, y), ANNUITY_AGE) for y in md.years
+            str(int(y)): observed_e(md, sex, y, ANNUITY_AGE)
+            for y in observation_years(md, int(md.years[0]), int(md.years[-1]))
         },
-        "e65_cohort": tables.life_expectancy(basis.q_from_age(ANNUITY_AGE)),
-        "e65_cohort_unfloored": tables.life_expectancy(raw.q_from_age(ANNUITY_AGE)),
-        "e65_static": tables.life_expectancy(basis.q_from_age(ANNUITY_AGE, improvement=False)),
-        "drift_recent": recent.drift,
-        "e65_cohort_recent_trend": tables.life_expectancy(recent.q_from_age(ANNUITY_AGE)),
+        **cohort_figures(model, basis.jump_off_log_m),
+        "flooring": flooring_impact(model, basis.jump_off_log_m),
         "pandemic": {
             str(year): {
-                "forecast": period_e(from_2019[:, k], ANNUITY_AGE),
-                "observed": period_e(column(md, sex, year), ANNUITY_AGE),
+                "forecast": period_e(from_2019[:, year - last_fit - 1], ANNUITY_AGE),
+                "observed": observed_e(md, sex, year, ANNUITY_AGE),
             }
-            for k, year in enumerate(pandemic_years)
+            for year in PANDEMIC_YEARS
         },
         "backtest": backtest(md, sex),
     }
@@ -144,7 +192,7 @@ def _scaled(q: np.ndarray, factor: float) -> np.ndarray:
     return scaled
 
 
-def profit_section(basis: Basis, recent: Basis) -> dict:
+def profit_section(basis: Basis, recent: Basis, excluded_years: tuple[int, ...]) -> dict:
     base = profit.Assumptions()
     q = basis.q_from_age(ISSUE_AGE)
     premium = profit.premium_for_margin(q, base, base.target_margin)
@@ -185,6 +233,7 @@ def profit_section(basis: Basis, recent: Basis) -> dict:
         "Hurdle rate 12%": (replace(base, hurdle_rate=0.12), q),
     }
     sensitivities = []
+    first_expense = float(profit.expenses(base, premium)[0])
     for name, (assumptions, experience) in scenarios.items():
         # The premium and the reserving basis stay as priced; only experience changes.
         outcome = profit.profit_test(experience, premium, assumptions, reserve_q=q)
@@ -194,7 +243,13 @@ def profit_section(basis: Basis, recent: Basis) -> dict:
     return {
         "product": f"{base.term}-year level term, male, issue age {ISSUE_AGE}",
         "assumptions": asdict(base),
+        "basis": {
+            "jump_off_year": basis.jump_off_year,
+            "fit_years": list(FIT_YEARS),
+            "excluded_years": list(excluded_years),
+        },
         "gross_premium": premium,
+        "first_year_cash": premium - first_expense,
         "net_premium_valuation_basis": base.sum_assured
         * actuarial.net_premium(q, base.valuation_interest, base.term),
         "npv": result["npv"],
@@ -225,9 +280,6 @@ def longevity_section(models: dict, bases: dict[str, Basis]) -> dict:
             basis.q_from_age(ANNUITY_AGE, improvement=False), INTEREST
         )
         counts, edges = np.histogram(expected, bins=30)
-        whole_life = longevity.insurance_value_paths(
-            longevity.cohort_q_paths(floored, basis.jump_off_log_m, changes, HEDGE_AGE), INTEREST
-        )
         section["by_sex"][sex] = {
             "annuity_static": static,
             "annuity_central": central,
@@ -246,15 +298,93 @@ def longevity_section(models: dict, bases: dict[str, Basis]) -> dict:
             },
             "systematic_floor_over_mean": float(expected.std()) / mean,
             "histogram": {"edges": edges.tolist(), "counts": counts.tolist()},
-            "natural_hedge": {
-                "insurance_age": HEDGE_AGE,
-                **longevity.minimum_variance_hedge(expected, whole_life),
-            },
+            "share_below_static": float(np.mean(expected < static)),
+            "drift_degrees_of_freedom": model.degrees_of_freedom,
+            "natural_hedge": natural_hedge(floored, basis, changes, expected, second),
         }
     return section
 
 
+def natural_hedge(
+    model: leecarter.LeeCarter,
+    basis: Basis,
+    changes: np.ndarray,
+    annuity_mean: np.ndarray,
+    annuity_second: np.ndarray,
+) -> dict:
+    """Annual-premium whole life as a hedge, priced at the net premium on the central basis."""
+    paths = longevity.cohort_q_paths(model, basis.jump_off_log_m, changes, HEDGE_AGE)
+    premium = actuarial.net_premium(basis.q_from_age(HEDGE_AGE), INTEREST)
+    policy_mean, policy_variance = longevity.whole_life_loss_moments(paths, INTEREST, premium)
+    hedge = longevity.minimum_variance_hedge(annuity_mean, policy_mean)
+    paid_up = longevity.minimum_variance_hedge(
+        annuity_mean, longevity.whole_life_loss_moments(paths, INTEREST)[0]
+    )
+    annuity_variance = annuity_second - annuity_mean**2
+    return {
+        "insurance_age": HEDGE_AGE,
+        "annual_premium_per_1000": 1000 * premium,
+        **hedge,
+        "paid_up_units": paid_up["units"],
+        "finite_pool_reduction": {
+            str(lives): longevity.finite_pool_reduction(
+                annuity_mean,
+                annuity_variance,
+                policy_mean,
+                policy_variance,
+                hedge["units"],
+                lives,
+            )
+            for lives in (100, 1_000, 10_000)
+        },
+    }
+
+
+def headline_figures(md: data.MortalityData) -> dict:
+    """The figures that move most with the choice of years in the fit."""
+    figures = {}
+    for sex in data.SEXES:
+        model = fit_years(md, sex, *FIT_YEARS)
+        cohort = cohort_figures(model, column(md, sex, JUMP_OFF_YEAR))
+        figures[sex] = {
+            "drift": model.drift,
+            "sigma": model.sigma,
+            "e65_cohort": cohort["e65_cohort"],
+        }
+    male = fit_years(md, "male", *FIT_YEARS)
+    basis = Basis.from_model(male, column(md, "male", JUMP_OFF_YEAR), JUMP_OFF_YEAR)
+    assumptions = profit.Assumptions()
+    annuity = longevity_section({"male": male}, {"male": basis})["by_sex"]["male"]
+    figures["male"] |= {
+        "gross_premium": profit.premium_for_margin(
+            basis.q_from_age(ISSUE_AGE), assumptions, assumptions.target_margin
+        ),
+        "annuity_central": annuity["annuity_central"],
+        "stress_995": annuity["stress_995"],
+    }
+    return figures
+
+
+def data_quality(md: data.MortalityData) -> dict:
+    """The repeated tables found by the checks and what the choice about them changes."""
+    repeats = md.audit.get("repeated_tables", [])
+    earlier = tuple(sorted({pair["years"][0] for pair in repeats}))
+    return {
+        "excluded_years": list(md.excluded_years),
+        "repeated_tables": repeats,
+        "smallest_other_median_change": md.audit.get("smallest_other_median_change"),
+        "sensitivity": {
+            "published": headline_figures(md),
+            "repeated_table_kept": headline_figures(replace(md, excluded_years=())),
+            "earlier_copy_excluded": headline_figures(replace(md, excluded_years=earlier)),
+        },
+    }
+
+
 def study(md: data.MortalityData) -> dict:
+    anchors = {*FIT_YEARS, BACKTEST_YEARS[1], RECENT_FROM, *PANDEMIC_YEARS, JUMP_OFF_YEAR}
+    if anchors & set(md.excluded_years):
+        raise data.DataError(f"a year the study starts from is repeated: {md.excluded_years}")
     models = {sex: fit_years(md, sex, *FIT_YEARS) for sex in data.SEXES}
     bases = {
         sex: Basis.from_model(model, column(md, sex, JUMP_OFF_YEAR), JUMP_OFF_YEAR)
@@ -264,14 +394,18 @@ def study(md: data.MortalityData) -> dict:
         "settings": {
             "fit_ages": [int(AGES[0]), int(AGES[-1])],
             "fit_years": list(FIT_YEARS),
+            "excluded_years": list(md.excluded_years),
             "jump_off_year": JUMP_OFF_YEAR,
             "interest": INTEREST,
             "omega": tables.OMEGA,
         },
+        "data_quality": data_quality(md),
         "mortality": {sex: mortality_section(md, sex, models[sex]) for sex in data.SEXES},
         "pricing": pricing_rows(bases),
         "profit_test": profit_section(
-            bases["male"], replace(bases["male"], drift=recent_drift(models["male"]))
+            bases["male"],
+            replace(bases["male"], drift=recent_drift(models["male"])),
+            md.excluded_years,
         ),
         "longevity": longevity_section(models, bases),
     }

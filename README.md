@@ -17,7 +17,12 @@ See how changes in US mortality affect life insurance premiums, reserves, term p
 
 | Annual gross premium | Net premium (valuation) | NPV per policy | Margin | IRR | Discounted payback |
 |---:|---:|---:|---:|---:|---:|
-| $2,670.97 | $2,374.85 | $831 | 5.0% | 18.8% | Year 9 |
+| $2,670.13 | $2,374.16 | $831 | 5.0% | 18.8% | Year 9 |
+
+Assumptions: net premium reserves at 3.5%; lapses of 10% in year 1 and
+6% after, with no surrender value; acquisition expense of $250 plus
+60% of the first premium; renewal expense of $40, rising 2% a year,
+plus 5% of premium. All are assumptions, not company experience.
 
 **Higher mortality reverses the profit.** In the *Mortality +10%* scenario, NPV falls
 from $831 to -$287 per policy at the same premium and reserves.
@@ -26,11 +31,11 @@ from $831 to -$287 per policy at the same premium and reserves.
 
 | Question | Male | Female |
 |---|---|---|
-| Life expectancy at 65, 2023 table | 18.20 | 20.72 |
-| Cohort aged 65 in 2024, with projected improvement | 19.35 | 21.66 |
-| Same, at the slower 2009-2019 trend | 18.92 | 21.51 |
-| Backtest 2010-2019, RMSE of ln m: Lee-Carter | 0.1216 | 0.0861 |
-| Backtest 2010-2019, RMSE of ln m: no improvement | 0.0884 | 0.0696 |
+| Period life expectancy at 65, 2023 table | 18.20 | 20.72 |
+| Cohort aged 65 in 2024, with projected improvement | 19.35 | 21.67 |
+| Same, at the slower 2009-2019 trend | 18.83 | 21.47 |
+| Backtest 2010-2019 without 2017, RMSE of ln m: Lee-Carter | 0.1139 | 0.0805 |
+| Backtest 2010-2019 without 2017, RMSE of ln m: no improvement | 0.0828 | 0.0658 |
 
 **The flat table beat Lee-Carter for both sexes.** US mortality improvement slowed after
 2010. The model fitted to 1997–2009 carried the earlier trend forward, so the study also
@@ -38,15 +43,32 @@ shows how a slower trend changes remaining years of life at age 65.
 
 ![Life expectancy at 65](reports/figures/life_expectancy.png)
 
+### Data quality: one year is a copy
+
+The source archive holds the same table for 2016 and 2017. Male m(x)
+is identical at all 100 ages. Female m(x) is identical at 60 ages
+and within 0.00016 at the others. Every other pair of neighbouring years differs by at
+least 0.58% at the median age. The pipeline detects the copy and leaves
+2017 out of every fit, backtest and chart. Interpolating would add a year nobody
+observed, and the archive does not show which of the two years the table belongs to.
+
+| Male results | 2017 left out (used) | Copy kept | 2016 left out instead |
+|---|---:|---:|---:|
+| Drift of k(t) a year | -0.533 | -0.510 | -0.533 |
+| Random-walk volatility | 0.527 | 0.471 | 0.528 |
+| Cohort life expectancy at 65 | 19.347 | 19.357 | 19.347 |
+| Term premium for a 5.0% margin | $2,670.13 | $2,670.97 | $2,670.13 |
+| Annuity 99.5th percentile above mean | 3.25% | 3.06% | 3.25% |
+
 ### Term insurance profit test
 
 | Scenario (premium and reserves unchanged) | NPV | Margin |
 |---|---|---|
 | Mortality +10% | -$287 | -1.7% |
 | Mortality -10% | $1,955 | 11.7% |
-| No mortality improvement | $284 | 1.7% |
-| Improvement at the 2009-2019 trend | $629 | 3.8% |
-| Lapses x1.5 | $922 | 6.6% |
+| No mortality improvement | $280 | 1.7% |
+| Improvement at the 2009-2019 trend | $586 | 3.5% |
+| Lapses x1.5 | $923 | 6.6% |
 | Lapses x0.5 | $551 | 2.8% |
 | Expenses +20% | $302 | 1.8% |
 | Earned rate -1pp | $511 | 3.1% |
@@ -60,29 +82,42 @@ payment. The product is lapse-supported, which is a risk if policyholders keep t
 
 ### Annuity longevity risk
 
-A male annuity of 1 a year from age 65 is worth 12.2344 on the 2023 table,
-12.7039 with projected improvement (3.8% more) and 12.5290 at the
-slower trend. Across 5,000 simulated index paths the 99.5th percentile is 2.7% above
-the mean. Pooling diversifies individual deaths. The shared trend remains. Risk per annuitant
-falls from 11.1% of the mean with 10 lives to 1.14% with 10,000, against a floor of
-1.09%. Selling whole life insurance at age 45 offsets part of it (22.8 of sum
-assured per 1 of annual annuity removes 84.0% of the variance in this one-factor
-model, which overstates how well real books hedge).
+A male annuity of 1 a year from age 65, paid in advance and discounted at 4.5%, is worth
+12.2344 on the 2023 table, 12.7003 with projected improvement (3.8%
+more) and 12.4923 at the slower trend. Across 5,000 simulated index paths the 99.5th
+percentile is 3.25% above the mean. This is a run-off measure, not a one-year capital
+figure. Pooling diversifies individual deaths. The shared trend remains. Risk per annuitant falls
+from 11.1% of the mean with 10 lives to 1.28% with 10,000, against a floor of
+1.23%.
+
+The paths sample the yearly noise of the random walk and the error in its drift and volatility
+(a Student-t drift error with 20 degrees of freedom). They do not sample b(x), the base
+table, the form of the model or a change of regime. Only 0.36% of paths end
+below the no-improvement value, although the flat table won the backtest, so the real
+uncertainty is wider than this range.
+
+Whole life insurance bought at age 45 with level annual premiums hedges part of the
+shared trend: a sum assured of 17.4 per 1 of annual annuity removes
+84.6% of the systematic variance (paid-up cover would need 22.7).
+That covers systematic risk only. Once the random deaths on both books are counted, with as many
+policyholders as annuitants, the reduction is 73% with 10,000 lives each,
+12% with 1,000 and -59% with 100. A negative figure means the hedge adds risk.
+The one-factor model also overstates how well real books hedge.
 
 ![Longevity risk](reports/figures/longevity_risk.png)
 
-### Premiums and annuity values (interest 4.5%)
+### Premiums and annuity values (interest 4.5%, paid in advance)
 
 | Sex | Age | Whole life, per 1,000 | 20-year term, per 1,000 | Life annuity-due |
 |---|---|---|---|---|
-| male | 30 | 6.80 | 2.70 | 20.056 |
+| male | 30 | 6.79 | 2.69 | 20.058 |
 | male | 40 | 10.36 | 4.61 | 18.718 |
-| male | 50 | 16.53 | 8.83 | 16.779 |
-| male | 60 | 27.36 | 17.35 | 14.200 |
-| female | 30 | 5.28 | 1.43 | 20.688 |
-| female | 40 | 8.32 | 2.74 | 19.461 |
-| female | 50 | 13.49 | 5.47 | 17.683 |
-| female | 60 | 22.67 | 11.99 | 15.214 |
+| male | 50 | 16.54 | 8.82 | 16.778 |
+| male | 60 | 27.37 | 17.36 | 14.197 |
+| female | 30 | 5.27 | 1.42 | 20.692 |
+| female | 40 | 8.31 | 2.73 | 19.465 |
+| female | 50 | 13.47 | 5.46 | 17.688 |
+| female | 60 | 22.65 | 11.98 | 15.217 |
 
 These net premiums use **population** mortality. Underwriting can change the risk profile
 of insured lives, and actual premiums also depend on expenses and margins.
@@ -99,28 +134,34 @@ flowchart LR
 
 ## What it demonstrates
 
+- **Data quality** — catch a repeated source table and show what the fix changes.
 - **Mortality modelling** — fit Lee-Carter and compare forecasts with a flat table.
 - **Life contingencies** — price term and whole life benefits using the equivalence principle.
 - **Reserving** — reconcile prospective reserves with the Fackler recursion.
 - **Profit testing** — measure strain, discounted payback and sensitivity to lapses and mortality.
-- **Longevity risk** — separate pooling effects from shared trends and estimate a natural hedge.
+- **Longevity risk** — separate pooling effects from shared trends and test a natural hedge.
 
 ## Method
 
-1. **Data checks (ASOP 23).** Across 54 annual tables, check one source per sex and year,
-   ages 0-99 complete, rates in range, and l(x) consistent with q(x).
-   See the [data audit](reports/data_audit.json).
+1. **Data checks (ASOP 23).** Across 54 annual tables: one source per sex and
+   year, ages 0-99 present once each, rates in range, l(x) and m(x) consistent with q(x), and no
+   year repeating another. See the [data audit](reports/data_audit.json).
 2. **Model.** `ln m(x,t) = a(x) + b(x) k(t)` for ages 20-99, fitted by singular value
-   decomposition on 1997-2019. The first component explains 74.3% (male) and
-   75.4% (female) of the variation. `k` follows a random walk with drift
-   (-0.510 a year, male).
-3. **Projection.** Start from the observed 2023 table. Set negative b(x) to zero to avoid
-   extending past increases in young-adult death rates indefinitely. A Kannisto curve
-   extends mortality through age 120.
+   decomposition on 1997-2019 without 2017. The first component explains
+   75.8% (male) and 76.1% (female) of the variation. `k` follows a random
+   walk with drift (-0.533 a year, male); the two-year step over the gap has twice the
+   variance.
+3. **Projection.** Start from the observed 2023 table, closed to age 120 with a Kannisto
+   curve. Negative b(x) is set to zero (male ages 25-35 and 95-99, female 23-36 and 96-99) so that
+   past rises in death rates are not projected. b(x) tapers to zero from age 99 to 120,
+   so no projected rate rises with time and none improves from age 95 (male) or
+   96 (female). The floor barely moves prices: the male age-30 term premium per
+   1,000 is 2.690 with it and 2.698 without.
 4. **Life contingencies.** Annual premiums in advance, benefits at the end of the year of
    death, prospective net premium reserves checked against the Fackler recursion.
-5. **Pandemic.** The fit excludes 2020–2023. The model forecast 18.31 remaining
-   years for men aged 65 in 2020. The observed value was 17.03.
+5. **Pandemic.** The fit excludes 2020–2023. The model forecast a period life expectancy of
+   18.31 years for men aged 65 in 2020. The observed value was
+   17.03.
 
 ## Run it
 
@@ -158,8 +199,12 @@ own copies. This repository publishes model parameters and results and omits the
 ## Limitations
 
 - Population mortality may differ from insured or annuitant experience. There is no select period.
-- The one-factor model cannot move young and old ages independently, and it failed the
-  2010-2019 backtest against a flat table.
+- The one-factor model cannot move young and old ages independently, and it lost to a flat
+  table in the backtest (2010-2019 without 2017).
+- The longevity range leaves out b(x), base-table, model and regime uncertainty, and no
+  improvement is projected at the oldest ages.
+- The source repeats one table; the study leaves one of the two years out and cannot recover
+  the missing one.
 - No death counts or exposures, so k(t) is not refitted to deaths.
 - Interest rates are level. Lapses and expenses are assumptions without experience calibration.
 - No tax, capital requirement, reinsurance or cash values.
