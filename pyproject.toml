@@ -1,0 +1,16 @@
+[project]
+name = "life-mortality-profit-testing"
+version = "0.1.0"
+description = "Lee-Carter mortality projection, life reserves, profit testing and longevity risk"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

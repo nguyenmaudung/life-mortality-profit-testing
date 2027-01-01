@@ -1,0 +1,19 @@
+# Raw data: the Human Life-Table Database asks users not to pass copies on.
+data/raw/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Built GitHub Pages bundle
+site/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/
