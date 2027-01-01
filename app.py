@@ -20,12 +20,10 @@ FITTED_AGES = np.arange(20, 100)
 st.set_page_config(page_title="Life mortality and profit testing", layout="wide")
 
 
-@st.cache_data
 def load_study() -> dict:
     return json.loads((ROOT / "reports" / "study.json").read_text(encoding="utf-8"))
 
 
-@st.cache_data
 def load_audit() -> dict:
     return json.loads((ROOT / "reports" / "data_audit.json").read_text(encoding="utf-8"))
 
