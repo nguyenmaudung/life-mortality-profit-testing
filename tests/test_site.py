@@ -21,6 +21,7 @@ def test_site_bundle_contains_every_file_it_references(tmp_path: Path) -> None:
         "lifecont/ui.py",
         "reports/study.json",
         "reports/data_audit.json",
+        "assets/header.jpg",
     ):
         assert required in config["files"]
     assert not any("data/raw" in name for name in config["files"])

@@ -15,6 +15,7 @@ APP_FILES = (
     "app.py",
     "lifecont/**/*.py",
     "reports/*.json",
+    "assets/header.jpg",
 )
 PAGE = """<!doctype html>
 <html lang="en">

@@ -12,7 +12,7 @@ import streamlit as st
 from lifecont import actuarial, profit
 from lifecont.basis import Basis
 from lifecont.tables import life_expectancy
-from lifecont.ui import COLORS, chart, line_chart, with_gaps
+from lifecont.ui import COLORS, chart, header, line_chart, with_gaps
 
 ROOT = Path(__file__).resolve().parent
 REPO_URL = "https://github.com/nguyenmaudung/life-mortality-profit-testing"
@@ -49,8 +49,10 @@ def basis_for(study: dict, sex: str, trend: str) -> Basis:
 
 def headline(test: dict) -> None:
     """Keep the published case visible while users change individual assumptions."""
-    st.title("Life mortality, reserves and profit testing")
-    st.write("How do changes in mortality affect insurance prices, profits and annuity costs?")
+    header(
+        "Life mortality, reserves and profit testing",
+        "How do changes in mortality affect insurance prices, profits and annuity costs?",
+    )
     premium, npv, margin, irr = st.columns(4)
     premium.metric("Annual gross premium", f"${test['gross_premium']:,.2f}", border=True)
     npv.metric("Net present value", f"${test['npv']:,.0f}", border=True)
